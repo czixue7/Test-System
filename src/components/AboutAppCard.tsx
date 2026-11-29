@@ -16,7 +16,7 @@ function AboutAppCard({ version, build, compact = false }: { version: string; bu
         </div>
         <h2 className="font-bold text-gray-800 dark:text-white">答题测试库</h2>
         <p className="about-app-version text-gray-500 dark:text-gray-400">版本 {version}</p>
-        <p className="about-app-build text-gray-400 dark:text-gray-500">构建 {build}</p>
+        <p className="about-app-build text-gray-500 dark:text-gray-400">构建 {build}</p>
       </div>
       <div className="about-app-description text-gray-600 dark:text-gray-300">
         <p className="about-app-description-title">学习与值班助手</p>

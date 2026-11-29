@@ -6,10 +6,10 @@ const GROUP_OPTIONS = ['A', 'B', 'C', 'D'];
 
 // 与 DutySchedule 的 GROUP_COLOR 保持一致的班组徽章配色（软件全局统一）
 const GROUP_BADGE: Record<string, string> = {
-  A: 'bg-orange-500 text-white',
-  B: 'bg-blue-500 text-white',
-  C: 'bg-purple-500 text-white',
-  D: 'bg-emerald-500 text-white'
+  A: 'bg-orange-700 text-white',
+  B: 'bg-blue-600 text-white',
+  C: 'bg-purple-700 text-white',
+  D: 'bg-emerald-700 text-white'
 };
 
 interface DrillEditModalProps {
@@ -64,9 +64,9 @@ const DrillEditModal: React.FC<DrillEditModalProps> = ({
       </div>
 
       <div className="flex-1 min-h-0 overflow-y-auto p-5 space-y-3">
-        {date && <p className="text-xs text-gray-400 dark:text-gray-500">{date} 的演练条目</p>}
+        {date && <p className="text-xs text-gray-500 dark:text-gray-400">{date} 的演练条目</p>}
         {rows.length === 0 && (
-          <p className="text-center text-sm text-gray-400 py-6">当天暂无演练条目，点击下方「添加演练」新增</p>
+          <p className="text-center text-sm text-gray-500 dark:text-gray-400 py-6">当天暂无演练条目，点击下方「添加演练」新增</p>
         )}
         {rows.map((r, i) => (
           <div key={i} className="flex items-center gap-2">
@@ -79,7 +79,7 @@ const DrillEditModal: React.FC<DrillEditModalProps> = ({
                   className={`w-7 h-7 flex items-center justify-center rounded-lg text-xs font-bold transition-colors ${
                     r.group === g
                       ? `${GROUP_BADGE[g]} ring-2 ring-offset-1 ring-offset-white dark:ring-offset-gray-800/0 ring-gray-300 dark:ring-gray-500`
-                      : 'bg-gray-100 dark:bg-gray-700/60 text-gray-400 dark:text-gray-500 hover:bg-gray-200 dark:hover:bg-gray-600'
+                      : 'bg-gray-100 dark:bg-gray-700/60 text-gray-500 dark:text-gray-400 hover:bg-gray-200 dark:hover:bg-gray-600'
                   }`}
                 >
                   {g}
@@ -95,7 +95,7 @@ const DrillEditModal: React.FC<DrillEditModalProps> = ({
             <button
               onClick={() => removeRow(i)}
               title="删除该条目"
-              className="w-8 h-8 flex-shrink-0 flex items-center justify-center rounded-lg text-gray-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20"
+              className="w-8 h-8 flex-shrink-0 flex items-center justify-center rounded-lg text-gray-500 dark:text-gray-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20"
             >
               <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg>
             </button>
@@ -103,7 +103,7 @@ const DrillEditModal: React.FC<DrillEditModalProps> = ({
         ))}
         <button
           onClick={addRow}
-          className="w-full py-2.5 rounded-lg border border-dashed border-blue-300 dark:border-blue-700 text-sm text-blue-500 hover:bg-blue-50/50 dark:hover:bg-blue-900/20 transition-colors"
+          className="w-full py-2.5 rounded-lg border border-dashed border-blue-300 dark:border-blue-700 text-sm text-blue-600 dark:text-blue-400 hover:bg-blue-50/50 dark:hover:bg-blue-900/20 transition-colors"
         >
           + 添加演练
         </button>

@@ -69,13 +69,13 @@ const Records: React.FC = () => {
                         <div className="font-bold text-blue-600 dark:text-blue-400">{percentage}%</div>
                         <div className="text-sm text-gray-500 dark:text-gray-400">{Math.floor((record.duration ?? record.timeSpent) / 60)}:{((record.duration ?? record.timeSpent) % 60).toString().padStart(2, '0')}</div>
                         <div className="text-xs mt-1">
-                          <span className="text-green-600 dark:text-green-400">{correctCount}对</span>
+                          <span className="text-green-700 dark:text-green-400">{correctCount}对</span>
                           <span className="text-gray-300 dark:text-gray-600 mx-1">·</span>
                           <span className="text-red-600 dark:text-red-400">{wrongCount}错</span>
                         </div>
                       </div>
                       {/* 删除记录原本没有任何二次确认，一次误触即永久删除 */}
-                      <button onClick={() => setPendingDelete(record)} className="p-2 text-gray-400 hover:text-red-500 transition-colors">
+                      <button onClick={() => setPendingDelete(record)} className="p-2 text-gray-500 dark:text-gray-400 hover:text-red-500 transition-colors">
                         <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg>
                       </button>
                     </div>

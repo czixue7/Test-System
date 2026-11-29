@@ -82,7 +82,7 @@ const KnowledgeItemView: React.FC = () => {
   if (!item) {
     return (
       <div className="min-h-screen bg-gray-50 dark:bg-gray-900 flex flex-col items-center justify-center" style={{ paddingTop: safeArea.top }}>
-        <p className="text-sm text-gray-400 mb-4">未找到该知识条目</p>
+        <p className="text-sm text-gray-500 dark:text-gray-400 mb-4">未找到该知识条目</p>
         <button
           onClick={() => navigate('/placeholder')}
           className="px-4 py-2 text-sm bg-blue-500 text-white rounded-lg">
@@ -190,7 +190,7 @@ const KnowledgeItemView: React.FC = () => {
                   )}
                 </>
               ) : (
-                <p className="text-sm text-gray-400">暂无内容</p>
+                <p className="text-sm text-gray-500 dark:text-gray-400">暂无内容</p>
               )}
             </div>
           </div>
@@ -199,7 +199,7 @@ const KnowledgeItemView: React.FC = () => {
         {/* 标题 + 分类：标签与输入同行，压缩纵向占用 */}
         <div className="space-y-2 flex-shrink-0">
           <div className="flex items-center gap-2">
-            <label className="w-8 flex-shrink-0 text-xs text-gray-400">标题</label>
+            <label className="w-8 flex-shrink-0 text-xs text-gray-500 dark:text-gray-400">标题</label>
             <input
               value={title}
               onChange={(e) => setTitle(e.target.value)}
@@ -208,7 +208,7 @@ const KnowledgeItemView: React.FC = () => {
           </div>
 
           <div className="flex items-start gap-2">
-            <label className="w-8 flex-shrink-0 text-xs text-gray-400 leading-6">分类</label>
+            <label className="w-8 flex-shrink-0 text-xs text-gray-500 dark:text-gray-400 leading-6">分类</label>
             <div className="flex-1 min-w-0">
               <div className="flex items-start gap-1">
                 <div className="flex-1 min-w-0 flex flex-wrap gap-1">
@@ -229,7 +229,7 @@ const KnowledgeItemView: React.FC = () => {
                   <button
                     onClick={() => setAddingCategory(true)}
                     aria-label="新增分类"
-                    className="flex-shrink-0 w-6 h-6 flex items-center justify-center rounded-full border border-dashed border-gray-300 dark:border-gray-600 text-gray-400 hover:text-blue-500 hover:border-blue-300">
+                    className="flex-shrink-0 w-6 h-6 flex items-center justify-center rounded-full border border-dashed border-gray-300 dark:border-gray-600 text-gray-500 dark:text-gray-400 hover:text-blue-500 hover:border-blue-300">
                     <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 5v14M5 12h14" />
                     </svg>
@@ -247,7 +247,7 @@ const KnowledgeItemView: React.FC = () => {
                     if (e.key === 'Escape') { setDraftCategory(''); setAddingCategory(false); }
                   }}
                   placeholder="输入新分类，回车确认"
-                  className="mt-1 w-full h-7 px-2.5 text-[11px] rounded-full border border-blue-300 dark:border-blue-700 bg-white dark:bg-gray-800 text-gray-800 dark:text-white placeholder-gray-400 focus:outline-none" />
+                  className="mt-1 w-full h-7 px-2.5 text-[11px] rounded-full border !border-blue-300 dark:!border-blue-700 bg-white dark:bg-gray-800 text-gray-800 dark:text-white placeholder-gray-400 focus:outline-none" />
               )}
             </div>
           </div>
@@ -255,7 +255,7 @@ const KnowledgeItemView: React.FC = () => {
 
         {/* 内容：编辑模式自动占满剩余高度，无需手动拖拽 */}
         <div className="flex-1 min-h-0 flex flex-col">
-          <label className="block text-xs text-gray-400 mb-1">内容</label>
+          <label className="block text-xs text-gray-500 dark:text-gray-400 mb-1">内容</label>
           <textarea
             value={content}
             onChange={(e) => setContent(e.target.value)}
@@ -266,10 +266,10 @@ const KnowledgeItemView: React.FC = () => {
 
         {/* 元信息 + 删除：压缩上下留白，编辑模式下直接贴底 */}
         <div className={`flex items-center justify-between flex-shrink-0 ${mode === 'edit' ? '' : 'pt-1'}`}>
-          <span className="text-[11px] text-gray-400">创建 {fmtTime(item.createdAt)} · 更新 {fmtTime(item.updatedAt)}</span>
+          <span className="text-[11px] text-gray-500 dark:text-gray-400">创建 {fmtTime(item.createdAt)} · 更新 {fmtTime(item.updatedAt)}</span>
           <button
             onClick={() => setDeleteOpen(true)}
-            className="flex-shrink-0 px-3 h-8 text-xs text-red-500 rounded-lg hover:bg-red-50 dark:hover:bg-red-900/20">
+            className="flex-shrink-0 px-3 h-8 text-xs text-red-600 dark:text-red-400 rounded-lg hover:bg-red-50 dark:hover:bg-red-900/20">
             删除
           </button>
         </div>

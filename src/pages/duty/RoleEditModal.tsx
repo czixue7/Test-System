@@ -144,11 +144,11 @@ const RoleEditModal: React.FC<RoleEditModalProps> = ({ open, date, roles, onSave
       </div>
 
       <div className="flex-1 min-h-0 overflow-y-auto p-5 space-y-4">
-        {date && <p className="text-xs text-gray-400 dark:text-gray-500">{date} 的岗位划分</p>}
+        {date && <p className="text-xs text-gray-500 dark:text-gray-400">{date} 的岗位划分</p>}
         <p className="text-xs text-gray-500 dark:text-gray-400">一个姓名可挂多个岗位标签；岗位名称改动会应用到此值班表全部日期和班组，人员姓名仅修改当天。</p>
-        {error && <p role="alert" className="text-xs text-red-500">{error}</p>}
+        {error && <p role="alert" className="text-xs text-red-600 dark:text-red-400">{error}</p>}
         {list.length === 0 && (
-          <p className="text-center text-sm text-gray-400 py-6">当天暂未导入岗位划分，可在下方新增白班或夜班</p>
+          <p className="text-center text-sm text-gray-500 dark:text-gray-400 py-6">当天暂未导入岗位划分，可在下方新增白班或夜班</p>
         )}
         {list.map((r, idx) => {
           const category = roleShiftCategory(r.shiftType);
@@ -175,9 +175,9 @@ const RoleEditModal: React.FC<RoleEditModalProps> = ({ open, date, roles, onSave
                         onClick={() => setList((prev) => updateRoleDraftShift(prev, idx, { category: option.value }))}
                         className={`px-3 py-1.5 text-xs font-medium transition-colors ${active
                           ? option.value === 'night'
-                            ? 'bg-purple-500 text-white'
-                            : 'bg-orange-500 text-white'
-                          : 'bg-white dark:bg-gray-700 text-gray-500 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-600'}`}
+                            ? 'bg-purple-700 text-white'
+                            : 'bg-orange-700 text-white'
+                          : 'bg-transparent text-gray-500 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-600'}`}
                       >
                         {option.label}
                       </button>
@@ -189,7 +189,7 @@ const RoleEditModal: React.FC<RoleEditModalProps> = ({ open, date, roles, onSave
                   onClick={() => setList((prev) => removeRoleDraft(prev, idx))}
                   title="删除该班组的岗位划分"
                   aria-label={`删除${roleGroupLabel(r.group)}${roleShiftLabel(category)}岗位划分`}
-                  className="w-8 h-8 flex-shrink-0 flex items-center justify-center rounded-lg text-gray-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20"
+                  className="w-8 h-8 flex-shrink-0 flex items-center justify-center rounded-lg text-gray-500 dark:text-gray-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20"
                 >
                   <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg>
                 </button>
@@ -225,7 +225,7 @@ const RoleEditModal: React.FC<RoleEditModalProps> = ({ open, date, roles, onSave
                               onClick={() => removeLabel(idx, label.postIndex!)}
                               title="删除该标签"
                               aria-label={`删除${person.name}的标签${label.name || ''}`}
-                              className="w-5 h-5 flex-shrink-0 flex items-center justify-center rounded text-gray-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20"
+                              className="w-5 h-5 flex-shrink-0 flex items-center justify-center rounded text-gray-500 dark:text-gray-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20"
                             >
                               <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M6 18L18 6M6 6l12 12" /></svg>
                             </button>
@@ -239,7 +239,7 @@ const RoleEditModal: React.FC<RoleEditModalProps> = ({ open, date, roles, onSave
                           onClick={() => addLabel(idx, person.name)}
                           title="给该姓名新增岗位标签"
                           aria-label={`给${person.name}新增岗位标签`}
-                          className="w-7 h-7 flex-shrink-0 flex items-center justify-center rounded-lg text-blue-500 hover:bg-blue-50 dark:hover:bg-blue-900/20"
+                          className="w-7 h-7 flex-shrink-0 flex items-center justify-center rounded-lg text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-900/20"
                         >
                           <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" /></svg>
                         </button>
@@ -251,7 +251,7 @@ const RoleEditModal: React.FC<RoleEditModalProps> = ({ open, date, roles, onSave
 
               <button
                 onClick={() => addPerson(idx)}
-                className="w-full py-1.5 rounded-lg border border-dashed border-blue-300 dark:border-blue-700 text-xs text-blue-500 hover:bg-blue-50/50 dark:hover:bg-blue-900/20 transition-colors"
+                className="w-full py-1.5 rounded-lg border border-dashed border-blue-300 dark:border-blue-700 text-xs text-blue-600 dark:text-blue-400 hover:bg-blue-50/50 dark:hover:bg-blue-900/20 transition-colors"
               >
                 + 添加人员
               </button>
@@ -261,7 +261,7 @@ const RoleEditModal: React.FC<RoleEditModalProps> = ({ open, date, roles, onSave
         <button
           onClick={addNextRole}
           disabled={!date}
-          className="w-full py-2 rounded-xl border border-dashed border-purple-300 dark:border-purple-700 text-sm text-purple-500 hover:bg-purple-50/50 dark:hover:bg-purple-900/20 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+          className="w-full py-2 rounded-xl border border-dashed border-purple-300 dark:border-purple-700 text-sm text-purple-600 dark:text-purple-400 hover:bg-purple-50/50 dark:hover:bg-purple-900/20 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
         >
           + 新增白班 / 夜班岗位划分
         </button>

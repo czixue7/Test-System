@@ -74,7 +74,7 @@ const AIProfileSettings: React.FC = () => {
       <button onClick={() => setExpanded(!expanded)} aria-expanded={expanded} className="w-full px-4 py-3 text-left">
         <div className="flex items-center justify-between gap-3">
           <span className="text-sm font-medium text-gray-700 dark:text-gray-200">API 配置</span>
-          <span className="text-xs text-blue-500 truncate">{active?.name || '未配置'} · {aiProfiles.length} 条 {expanded ? '⌃' : '⌄'}</span>
+          <span className="text-xs text-blue-600 dark:text-blue-400 truncate">{active?.name || '未配置'} · {aiProfiles.length} 条 {expanded ? '⌃' : '⌄'}</span>
         </div>
         <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">保存多个 AI 配置，点击条目即可切换</p>
       </button>
@@ -105,7 +105,7 @@ const AIProfileSettings: React.FC = () => {
             </div>
           ))}
           {editing === null ? (
-            <button onClick={() => edit()} className="w-full py-2.5 rounded-xl border border-dashed border-blue-400 text-sm text-blue-500">＋ 添加 AI 配置</button>
+            <button onClick={() => edit()} className="w-full py-2.5 rounded-xl border border-dashed border-blue-400 text-sm text-blue-600 dark:text-blue-400">＋ 添加 AI 配置</button>
           ) : (
             <form onSubmit={event => { event.preventDefault(); if (!testing) save(); }} className="space-y-3 rounded-xl bg-gray-50 dark:bg-gray-900/40 p-3">
               <h3 className="text-sm font-medium text-gray-800 dark:text-gray-100">{editing === 'new' ? '添加 AI 配置' : '编辑 AI 配置'}</h3>
@@ -129,7 +129,7 @@ const AIProfileSettings: React.FC = () => {
                 <button type="button" disabled={testing} onClick={test} className="flex-1 h-10 rounded-lg bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-200 text-sm disabled:opacity-50">{testing ? '测试中…' : '测试连接'}</button>
                 <button type="button" disabled={testing} onClick={() => setEditing(null)} className="px-2 text-sm text-gray-500 disabled:opacity-50">取消</button>
               </div>
-              {result && <p role="status" className={`text-xs break-words ${result.success ? 'text-green-600 dark:text-green-400' : 'text-red-500'}`}>{result.message}{result.success ? '，点击保存配置以保留' : ''}</p>}
+              {result && <p role="status" className={`text-xs break-words ${result.success ? 'text-green-700 dark:text-green-400' : 'text-red-600 dark:text-red-400'}`}>{result.message}{result.success ? '，点击保存配置以保留' : ''}</p>}
             </form>
           )}
         </div>

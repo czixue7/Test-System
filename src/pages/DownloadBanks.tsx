@@ -434,17 +434,17 @@ const DownloadBanks: React.FC = () => {
           </div>
           <div className="flex items-center gap-3">
             {updateCount > 0 && (
-              <span className="text-sm text-orange-500">
+              <span className="text-sm text-orange-700 dark:text-orange-400">
                 {updateCount} 个可更新
               </span>
             )}
             {existingCount > 0 && (
-              <span className="text-sm text-green-500">
+              <span className="text-sm text-green-700 dark:text-green-400">
                 已有 {existingCount} 个
               </span>
             )}
             <svg
-              className={`w-4 h-4 text-gray-400 transition-transform duration-200 ${isExpanded ? 'rotate-90' : ''}`}
+              className={`w-4 h-4 text-gray-500 dark:text-gray-400 transition-transform duration-200 ${isExpanded ? 'rotate-90' : ''}`}
               fill="none"
               stroke="currentColor"
               viewBox="0 0 24 24"
@@ -458,7 +458,7 @@ const DownloadBanks: React.FC = () => {
           <>
             {banks.length === 0 ? (
               <div className="bg-white dark:bg-gray-800 rounded-xl shadow-sm p-4 text-center">
-                <p className="text-sm text-gray-400 dark:text-gray-500">暂无题库</p>
+                <p className="text-sm text-gray-500 dark:text-gray-400">暂无题库</p>
               </div>
             ) : (
               <div className="space-y-3">
@@ -475,7 +475,7 @@ const DownloadBanks: React.FC = () => {
                         <div className="flex items-center gap-2 min-w-0">
                           <h3 className="font-medium text-gray-800 dark:text-white truncate text-sm">
                             {bank.name}
-                            {(bank.sourceName || bank.updatedAt) && <span className="block text-xs font-normal text-gray-400 mt-1">{bank.sourceName}{bank.updatedAt && <time dateTime={bank.updatedAt}>{bank.sourceName ? ' · ' : ''}{new Date(bank.updatedAt).toLocaleString('zh-CN')}</time>}</span>}
+                            {(bank.sourceName || bank.updatedAt) && <span className="block text-xs font-normal text-gray-500 dark:text-gray-400 mt-1">{bank.sourceName}{bank.updatedAt && <time dateTime={bank.updatedAt}>{bank.sourceName ? ' · ' : ''}{new Date(bank.updatedAt).toLocaleString('zh-CN')}</time>}</span>}
                           </h3>
                           {bank.isBuiltIn && (
                             <span className="px-1.5 py-0.5 bg-gray-100 dark:bg-gray-700 text-gray-500 dark:text-gray-400 text-xs rounded flex-shrink-0">
@@ -483,7 +483,7 @@ const DownloadBanks: React.FC = () => {
                             </span>
                           )}
                           {needsUpdate && (
-                            <span className="px-1.5 py-0.5 bg-orange-100 dark:bg-orange-900/30 text-orange-600 dark:text-orange-400 text-xs rounded flex-shrink-0">
+                            <span className="px-1.5 py-0.5 bg-orange-100 dark:bg-orange-900/30 text-orange-700 dark:text-orange-400 text-xs rounded flex-shrink-0">
                               有更新
                             </span>
                           )}
@@ -500,7 +500,7 @@ const DownloadBanks: React.FC = () => {
                             disabled={bank.downloading}
                             className={`flex-shrink-0 px-3 py-1.5 rounded-lg text-sm font-medium transition-all flex items-center gap-1.5 ${
                               bank.downloading
-                                ? 'bg-orange-100 dark:bg-orange-900/30 text-orange-500 cursor-wait'
+                                ? 'bg-orange-100 dark:bg-orange-900/30 text-orange-700 dark:text-orange-400 cursor-wait'
                                 : 'bg-orange-500 text-white hover:bg-orange-600'
                             }`}
                           >
@@ -522,7 +522,7 @@ const DownloadBanks: React.FC = () => {
                             )}
                           </button>
                         ) : bank.exists ? (
-                          <span className="flex-shrink-0 px-3 py-1.5 text-sm text-gray-400 flex items-center gap-1.5">
+                          <span className="flex-shrink-0 px-3 py-1.5 text-sm text-gray-500 dark:text-gray-400 flex items-center gap-1.5">
                             <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
                             </svg>
@@ -534,7 +534,7 @@ const DownloadBanks: React.FC = () => {
                             disabled={bank.downloading}
                             className={`flex-shrink-0 px-3 py-1.5 rounded-lg text-sm font-medium transition-all flex items-center gap-1.5 ${
                               bank.downloading
-                                ? 'bg-blue-100 dark:bg-blue-900/30 text-blue-500 cursor-wait'
+                                ? 'bg-blue-100 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 cursor-wait'
                                 : 'bg-blue-500 text-white hover:bg-blue-600'
                             }`}
                           >
@@ -603,7 +603,7 @@ const DownloadBanks: React.FC = () => {
       >
         <div className="bg-blue-50 dark:bg-blue-900/20 rounded-xl py-2 px-4 mb-4">
           <div className="flex items-center gap-3">
-            <svg className="w-5 h-5 text-blue-500 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <svg className="w-5 h-5 text-blue-600 dark:text-blue-400 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
             </svg>
             <div className="text-sm text-blue-700 dark:text-blue-300">
@@ -615,7 +615,7 @@ const DownloadBanks: React.FC = () => {
 
         {loading && (
           <div className="flex flex-col items-center justify-center py-12">
-            <svg className="w-10 h-10 text-blue-500 animate-spin mb-4" fill="none" viewBox="0 0 24 24">
+            <svg className="w-10 h-10 text-blue-600 dark:text-blue-400 animate-spin mb-4" fill="none" viewBox="0 0 24 24">
               <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
               <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
             </svg>
@@ -625,7 +625,7 @@ const DownloadBanks: React.FC = () => {
 
         {error && (
           <div className="bg-red-50 dark:bg-red-900/20 rounded-xl p-4 text-center">
-            <svg className="w-10 h-10 text-red-500 mx-auto mb-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <svg className="w-10 h-10 text-red-600 dark:text-red-400 mx-auto mb-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
             </svg>
             <p className="text-red-600 dark:text-red-400 mb-3">{error}</p>

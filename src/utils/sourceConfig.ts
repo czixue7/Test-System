@@ -19,7 +19,6 @@ export const builtinSources = (): DataSourceEntry[] => [
   },
 ];
 export const defaultSources = (): DataSourceEntry[] => [
-  ...builtinSources(),
   {
     id: "default-gitee",
     name: "Gitee",
@@ -36,6 +35,8 @@ export const defaultSources = (): DataSourceEntry[] => [
     token: "",
     enabled: true,
   },
+  // 电脑服务排在 GitHub、Gitee 之后的第三条。
+  ...builtinSources(),
 ];
 export function normalizeSourceUrl(value: string): string {
   if (!value.trim()) return "";

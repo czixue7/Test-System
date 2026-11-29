@@ -4,12 +4,16 @@ import { useThemeStore, Theme, ThemeStyle } from '../store/themeStore';
 import { useSafeArea } from '../hooks/useSafeArea';
 import Modal from '../components/Modal';
 import AboutDialog from '../components/AboutDialog';
+import AccountDialog from '../components/AccountDialog';
+import { useDataSourceStore } from '../store/dataSourceStore';
 
 const Profile: React.FC = () => {
   const navigate = useNavigate();
   const [showAboutModal, setShowAboutModal] = useState(false);
   const [showThemeModal, setShowThemeModal] = useState(false);
+  const [showAccountModal, setShowAccountModal] = useState(false);
   const { theme, setTheme, themeStyle } = useThemeStore();
+  const account = useDataSourceStore(state => state.account);
   const safeArea = useSafeArea();
 
   const openAboutModal = () => {
@@ -33,6 +37,16 @@ const Profile: React.FC = () => {
   const themeStyleLabel = themeStyle === 'immersive' ? '沉浸式' : '经典';
 
   const menuItems = [
+    {
+      icon: (
+        <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
+        </svg>
+      ),
+      title: '账号',
+      value: account ? `${account.username} · ${account.role === 'admin' ? '管理员' : '成员'}` : '未登录',
+      onClick: () => setShowAccountModal(true)
+    },
     {
       icon: (
         <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -109,7 +123,7 @@ const Profile: React.FC = () => {
               }`}
             >
               <div className="flex items-center gap-3">
-                <div className="text-blue-500 dark:text-blue-400">
+                <div className="text-blue-600 dark:text-blue-400">
                   {item.icon}
                 </div>
                 <span className="text-sm font-medium text-gray-700 dark:text-gray-200">{item.title}</span>
@@ -118,7 +132,7 @@ const Profile: React.FC = () => {
                 {item.value && (
                   <span className="text-xs text-gray-500 dark:text-gray-400">{item.value}</span>
                 )}
-                <svg className="w-4 h-4 text-gray-400 dark:text-gray-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <svg className="w-4 h-4 text-gray-500 dark:text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
                 </svg>
               </div>
@@ -173,6 +187,8 @@ const Profile: React.FC = () => {
       </nav>
 
       <AboutDialog open={showAboutModal} onClose={() => closeModal('about')} />
+
+      <AccountDialog open={showAccountModal} onClose={() => setShowAccountModal(false)} />
 
       <Modal open={showThemeModal} onClose={() => closeModal('theme')} className="rounded-2xl p-5 w-full max-w-sm">
             <div className="text-center mb-4">

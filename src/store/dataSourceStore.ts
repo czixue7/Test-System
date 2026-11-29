@@ -159,7 +159,7 @@ export const useDataSourceStore = create<DataSourceState>()(
       }),
       merge: (saved, current) => {
         const state = (saved ?? {}) as Partial<DataSourceState>;
-        const sources = Array.isArray(state.sources)
+        const savedSources = Array.isArray(state.sources)
           ? state.sources.filter(
               (s) =>
                 s &&
@@ -168,15 +168,10 @@ export const useDataSourceStore = create<DataSourceState>()(
                 typeof s.url === "string",
             )
           : [...defaultSources()];
-        // 内置来源固定补齐：旧版本存有来源列表时也要带上，用户删除后下次启动恢复。
-        for (const builtin of builtinSources()) {
-          if (!sources.some((s) => s.id === builtin.id))
-            sources.unshift(builtin);
-        }
         let id = state.syncSourceId ?? null;
         if (!Array.isArray(state.sources) && state.url) {
           id = "legacy-service";
-          sources.push({
+          savedSources.push({
             id,
             name: "电脑服务",
             kind: "service",
@@ -185,6 +180,20 @@ export const useDataSourceStore = create<DataSourceState>()(
             enabled: true,
           });
         }
+        // 内置来源固定补齐：旧版本存有来源列表时也要带上，用户删除后下次启动恢复。
+        for (const builtin of builtinSources()) {
+          if (!savedSources.some((s) => s.id === builtin.id))
+            savedSources.push(builtin);
+        }
+        // 内置来源固定排在 GitHub、Gitee 之后的第三条：仓库来源在前，其他自定义服务往后，
+        // 避免每次启动又被挪回首位，也避免被本地服务台挤到末尾。
+        const builtinIds = new Set(builtinSources().map((s) => s.id));
+        const isRepo = (s: DataSourceEntry) => !builtinIds.has(s.id) && (s.kind === "gitee" || s.kind === "github");
+        const sources = [
+          ...savedSources.filter(isRepo),
+          ...savedSources.filter((s) => builtinIds.has(s.id)),
+          ...savedSources.filter((s) => !isRepo(s) && !builtinIds.has(s.id)),
+        ];
         return {
           ...current,
           ...state,

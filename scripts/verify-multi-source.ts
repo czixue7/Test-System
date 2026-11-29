@@ -42,7 +42,8 @@ const { useUpdaterStore } = await import("../src/store/updaterStore");
 
 assert.deepEqual(
   store.getState().sources.map((s) => s.kind),
-  ["service", "gitee", "github", "service"],
+  ["gitee", "github", "service", "service"],
+  "电脑服务固定排在 GitHub、Gitee 之后的第三条",
 );
 assert.equal(store.getState().url, "https://old.test/bank");
 assert.equal(store.getState().sync.chat, true);
@@ -166,7 +167,11 @@ assert.equal(
   "Default mirror pair deduplicates; independent repositories and services remain distinct",
 );
 assert.equal(new Set(banks.userBanks.map((b) => b.filename)).size, 4);
-assert.equal(banks.userBanks[0].sourceId, "builtin-service");
+assert.equal(banks.userBanks[0].sourceId, "default-gitee");
+assert.ok(
+  banks.userBanks[0].mirrors?.some((mirror) => mirror.sourceId === "builtin-service"),
+  "电脑服务排在第三条后，同一题库仍作为备用来源保留",
+);
 const duties = await fetchConfiguredIndex("duty");
 // 值班表按「资源分类 + 原始文件名」跨来源去重：内置服务与各镜像返回同一份表格时只保留一条。
 assert.equal(duties.userDuties.length, 1, "Same duty file from multiple mirrors must be deduplicated");
@@ -262,7 +267,7 @@ finish(Response.json({ systemBanks: [], userBanks: [item] }));
 await assert.rejects(pending, /数据来源已修改/);
 
 // A source removed between failed candidates must not be used for the next request.
-store.getState().saveSource(defaultSources()[0]);
+store.getState().saveSource(defaultSources().find((s) => s.id === "builtin-service")!);
 requests = [];
 globalThis.fetch = (async (url: string) => {
   requests.push({ url, auth: null });
@@ -279,7 +284,7 @@ let nativeAttempts = 0;
   transformCallback: () => 1,
   invoke: async () => {
     nativeAttempts++;
-    store.getState().saveSource(defaultSources()[0]);
+    store.getState().saveSource(defaultSources().find((s) => s.id === "builtin-service")!);
     throw new Error("Offline");
   },
 };

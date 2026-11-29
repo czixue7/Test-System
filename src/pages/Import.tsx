@@ -176,9 +176,9 @@ const Import: React.FC = () => {
         <div className="border-2 border-dashed border-gray-300 dark:border-gray-600 rounded-2xl p-6 text-center bg-white dark:bg-gray-800">
           <input type="file" accept=".json" multiple onChange={e => handleImportFiles(e.target.files)} className="hidden" id="import-file" />
           <label htmlFor="import-file" className="cursor-pointer inline-block">
-            <svg className="w-12 h-12 mx-auto text-gray-400 mb-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" /></svg>
+            <svg className="w-12 h-12 mx-auto text-gray-500 dark:text-gray-400 mb-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" /></svg>
             <p className="text-gray-500 dark:text-gray-400 mb-1">点击选择 JSON 文件</p>
-            <p className="text-xs text-gray-400">支持多文件导入</p>
+            <p className="text-xs text-gray-500 dark:text-gray-400">支持多文件导入</p>
           </label>
         </div>
 
@@ -190,7 +190,7 @@ const Import: React.FC = () => {
                 <div className="min-w-0 flex-1">
                   <div className="font-medium text-gray-800 dark:text-gray-200 truncate">{preview.name}</div>
                   {preview.error ? (
-                    <div className="text-sm text-red-500 dark:text-red-400">{preview.error}</div>
+                    <div className="text-sm text-red-600 dark:text-red-400">{preview.error}</div>
                   ) : (
                     <div className="text-sm text-gray-500 dark:text-gray-400">{preview.questionCount} 题</div>
                   )}
@@ -198,7 +198,7 @@ const Import: React.FC = () => {
                 <button onClick={() => {
                   setImportFiles(importFiles.filter((_, i) => i !== idx));
                   setImportPreviews(importPreviews.filter((_, i) => i !== idx));
-                }} className="p-2 text-gray-400 hover:text-red-500 transition-colors">
+                }} className="p-2 text-gray-500 dark:text-gray-400 hover:text-red-500 transition-colors">
                   <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
                 </button>
               </div>
@@ -252,7 +252,7 @@ const Import: React.FC = () => {
             </pre>
           </div>
           {!isJsonExpanded && (
-            <div className="mt-2 text-xs text-blue-500 dark:text-blue-400 flex items-center gap-1">
+            <div className="mt-2 text-xs text-blue-600 dark:text-blue-400 flex items-center gap-1">
               <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" /></svg>
               <span>点击"展开"查看完整格式</span>
             </div>

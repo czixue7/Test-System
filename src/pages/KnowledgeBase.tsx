@@ -150,7 +150,7 @@ const ItemSubList: React.FC<{ items: KnowledgeItem[]; onDelete: (item: Knowledge
   const navigate = useNavigate();
 
   if (items.length === 0) {
-    return <p className="px-6 py-2 text-xs text-gray-400">该分类下暂无内容</p>;
+    return <p className="px-6 py-2 text-xs text-gray-500 dark:text-gray-400">该分类下暂无内容</p>;
   }
 
   return (
@@ -168,7 +168,7 @@ const ItemSubList: React.FC<{ items: KnowledgeItem[]; onDelete: (item: Knowledge
               onDelete(item);
             }}
             aria-label="删除"
-            className="flex-shrink-0 px-1.5 py-1 text-gray-400 hover:text-red-500">
+            className="flex-shrink-0 px-1.5 py-1 text-gray-500 dark:text-gray-400 hover:text-red-500">
             <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M19 7l-.867 12.142A2 2 0 0 1 16.138 21H7.862a2 2 0 0 1-1.995-1.858L5 7m5 4v6m4-6v6M9 7V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v3M4 7h16" />
             </svg>
@@ -819,7 +819,7 @@ const KnowledgeBase: React.FC = () => {
                     <svg className={`w-3.5 h-3.5 transition-transform ${expandedCats.includes('__all__') ? 'rotate-90' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" /></svg>
                     全部条目
                   </span>
-                  <span className="text-xs text-gray-400">{items.length}</span>
+                  <span className="text-xs text-gray-500 dark:text-gray-400">{items.length}</span>
                 </button>
                 <Collapse open={expandedCats.includes('__all__')}>
                   <ItemSubList items={items} onDelete={requestDeleteItem} />
@@ -831,12 +831,12 @@ const KnowledgeBase: React.FC = () => {
                 <div>
                   <button
                     onClick={() => toggleCat('__uncategorized__')}
-                    className={`w-full text-left px-4 py-2.5 text-sm flex items-center justify-between ${expandedCats.includes('__uncategorized__') ? 'bg-amber-50 dark:bg-amber-900/30 text-amber-600 dark:text-amber-400' : 'text-gray-700 dark:text-gray-300'}`}>
+                    className={`w-full text-left px-4 py-2.5 text-sm flex items-center justify-between ${expandedCats.includes('__uncategorized__') ? 'bg-amber-50 dark:bg-amber-900/30 text-amber-700 dark:text-amber-400' : 'text-gray-700 dark:text-gray-300'}`}>
                     <span className="flex items-center gap-1.5">
                       <svg className={`w-3.5 h-3.5 transition-transform ${expandedCats.includes('__uncategorized__') ? 'rotate-90' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" /></svg>
                       未分类（残留）
                     </span>
-                    <span className="text-xs text-gray-400">{uncategorizedItems.length}</span>
+                    <span className="text-xs text-gray-500 dark:text-gray-400">{uncategorizedItems.length}</span>
                   </button>
                   <Collapse open={expandedCats.includes('__uncategorized__')}>
                     <ItemSubList items={uncategorizedItems} onDelete={requestDeleteItem} />
@@ -845,7 +845,7 @@ const KnowledgeBase: React.FC = () => {
               )}
 
               {allCategories.length === 0 && uncategorizedItems.length === 0 ? (
-                <p className="px-4 py-3 text-xs text-gray-400 text-center">暂无内容</p>
+                <p className="px-4 py-3 text-xs text-gray-500 dark:text-gray-400 text-center">暂无内容</p>
               ) : (
                 allCategories.map((cat) => {
                   const catItems = itemsByCategory.get(cat) || [];
@@ -860,7 +860,7 @@ const KnowledgeBase: React.FC = () => {
                             <svg className={`w-3.5 h-3.5 transition-transform ${expanded ? 'rotate-90' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" /></svg>
                             {cat}
                           </span>
-                          <span className="text-xs text-gray-400">{catItems.length}</span>
+                          <span className="text-xs text-gray-500 dark:text-gray-400">{catItems.length}</span>
                         </button>
                         <button
                           onClick={() => {
@@ -871,7 +871,7 @@ const KnowledgeBase: React.FC = () => {
                                 message: (
                                   <>
                                     确定删除「<span className="text-gray-800 dark:text-gray-100 font-medium">{cat}</span>」分类？
-                                    <br />该分类下有 <span className="text-red-500 font-medium">{count}</span> 条内容，删除分类后这些内容将变为未分类（可在「未分类（残留）」中查看）。
+                                    <br />该分类下有 <span className="text-red-600 dark:text-red-400 font-medium">{count}</span> 条内容，删除分类后这些内容将变为未分类（可在「未分类（残留）」中查看）。
                                   </>
                                 ),
                                 onConfirm: () => deleteCategory(cat),
@@ -881,7 +881,7 @@ const KnowledgeBase: React.FC = () => {
                             deleteCategory(cat);
                           }}
                           aria-label="删除分类"
-                          className="flex-shrink-0 px-2 py-1 text-gray-400 hover:text-red-500">
+                          className="flex-shrink-0 px-2 py-1 text-gray-500 dark:text-gray-400 hover:text-red-500">
                           <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M19 7l-.867 12.142A2 2 0 0 1 16.138 21H7.862a2 2 0 0 1-1.995-1.858L5 7m5 4v6m4-6v6M9 7V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v3M4 7h16" />
                           </svg>
@@ -958,7 +958,7 @@ const KnowledgeBase: React.FC = () => {
                     m.content
                   )}
                   {m.role === 'assistant' && searching && m.content === '' && (
-                    <span className="inline-flex items-center gap-2 text-gray-400">
+                    <span className="inline-flex items-center gap-2 text-gray-500 dark:text-gray-400">
                       <span className="w-3.5 h-3.5 border-2 border-blue-500 border-t-transparent rounded-full animate-spin" />
                       思考中...
                     </span>
@@ -985,7 +985,7 @@ const KnowledgeBase: React.FC = () => {
             </div>
             <div className="max-h-[55vh] overflow-y-auto">
               {conversations.length === 0 ? (
-                <div className="text-center py-10 text-sm text-gray-400">
+                <div className="text-center py-10 text-sm text-gray-500 dark:text-gray-400">
                   暂无对话记录<br />
                   <span className="text-xs">提问后将自动创建新的对话</span>
                 </div>
@@ -996,13 +996,13 @@ const KnowledgeBase: React.FC = () => {
                       onClick={() => handleSwitchConversation(c.id)}
                       className="flex-1 min-w-0 text-left">
                       <div className="text-sm text-gray-800 dark:text-white truncate">{c.title || '新对话'}</div>
-                      <div className="text-xs text-gray-400 mt-0.5">
+                      <div className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
                         {formatConversationTime(c.updatedAt)} · {c.messages.length} 条消息
                       </div>
                     </button>
                     <button
                       onClick={() => handleDeleteConversation(c.id)}
-                      className="w-8 h-8 flex-shrink-0 flex items-center justify-center rounded-lg text-gray-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20"
+                      className="w-8 h-8 flex-shrink-0 flex items-center justify-center rounded-lg text-gray-500 dark:text-gray-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20"
                       title="删除该对话">
                       <svg className="w-4.5 h-4.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg>
                     </button>
@@ -1049,12 +1049,12 @@ const KnowledgeBase: React.FC = () => {
             </div>
             {summaryHistoryOpen && (
               <div className="mb-3 flex-shrink-0 border border-gray-100 dark:border-gray-700 rounded-lg overflow-hidden">
-                <div className="px-3 py-1.5 text-[11px] text-gray-400 bg-gray-50 dark:bg-gray-700/40">
+                <div className="px-3 py-1.5 text-[11px] text-gray-500 dark:text-gray-400 bg-gray-50 dark:bg-gray-700/40">
                   历史版本（共 {summaryHistory.length} 个 · 点击调用，右侧删除）
                 </div>
                 <div className="max-h-40 overflow-y-auto divide-y divide-gray-100 dark:divide-gray-700">
                   {summaryHistory.length === 0 ? (
-                    <div className="px-3 py-3 text-xs text-gray-400 text-center">暂无历史版本</div>
+                    <div className="px-3 py-3 text-xs text-gray-500 dark:text-gray-400 text-center">暂无历史版本</div>
                   ) : (
                     [...summaryHistory].reverse().map((v, i) => {
                       const ordinal = summaryHistory.length - i;
@@ -1066,15 +1066,15 @@ const KnowledgeBase: React.FC = () => {
                             className="flex-1 min-w-0 text-left text-xs text-gray-700 dark:text-gray-200 hover:text-blue-600 dark:hover:text-blue-400"
                             title="调用该版本">
                             <span className="font-medium">第 {ordinal} 版</span>
-                            <span className="ml-2 text-gray-400">规则 {v.version}</span>
-                            <span className="ml-2 text-gray-400">{new Date(v.createdAt).toLocaleString()}</span>
+                            <span className="ml-2 text-gray-500 dark:text-gray-400">规则 {v.version}</span>
+                            <span className="ml-2 text-gray-500 dark:text-gray-400">{new Date(v.createdAt).toLocaleString()}</span>
                             {v.id === summaryActiveId && <span className="ml-2 text-blue-600 dark:text-blue-400">当前</span>}
                           </button>
                           <button
                             onClick={() => handleDeleteSummaryVersion(v.id)}
                             disabled={summaryDeleting || summaryRunning || !!summaryProgress}
                             aria-label={`删除第 ${ordinal} 版总结`}
-                            className="w-7 h-7 flex-shrink-0 flex items-center justify-center rounded-lg text-gray-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 disabled:opacity-40"
+                            className="w-7 h-7 flex-shrink-0 flex items-center justify-center rounded-lg text-gray-500 dark:text-gray-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 disabled:opacity-40"
                             title={summaryRunning || summaryProgress ? '生成完成后可删除历史版本' : '删除该版本'}>
                             <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg>
                           </button>
@@ -1093,11 +1093,11 @@ const KnowledgeBase: React.FC = () => {
                 <div className="py-6 px-2">
                   {/* 阶段标识 */}
                   <div className="flex items-center justify-center gap-1.5 mb-4 text-[11px]">
-                    <span className={`px-2 py-0.5 rounded-full ${summaryProgress.phase === 'split' ? 'bg-blue-500 text-white' : summaryProgress.phase === 'summarize' || summaryProgress.phase === 'merge' ? 'bg-blue-100 text-blue-600 dark:bg-blue-900/40 dark:text-blue-300' : 'bg-gray-100 text-gray-400 dark:bg-gray-700'}`}>① 拆份</span>
-                    <span className="text-gray-300 dark:text-gray-600">→</span>
-                    <span className={`px-2 py-0.5 rounded-full ${summaryProgress.phase === 'summarize' ? 'bg-blue-500 text-white' : summaryProgress.phase === 'merge' ? 'bg-blue-100 text-blue-600 dark:bg-blue-900/40 dark:text-blue-300' : 'bg-gray-100 text-gray-400 dark:bg-gray-700'}`}>② 逐份总结</span>
-                    <span className="text-gray-300 dark:text-gray-600">→</span>
-                    <span className={`px-2 py-0.5 rounded-full ${summaryProgress.phase === 'merge' ? 'bg-blue-500 text-white' : 'bg-gray-100 text-gray-400 dark:bg-gray-700'}`}>③ 合并</span>
+                    <span className={`px-2 py-0.5 rounded-full ${summaryProgress.phase === 'split' ? 'bg-blue-500 text-white' : summaryProgress.phase === 'summarize' || summaryProgress.phase === 'merge' ? 'bg-blue-100 text-blue-600 dark:bg-blue-900/40 dark:text-blue-300' : 'bg-gray-100 text-gray-500 dark:bg-gray-700'}`}>① 拆份</span>
+                    <span className="text-gray-500 dark:text-gray-400">→</span>
+                    <span className={`px-2 py-0.5 rounded-full ${summaryProgress.phase === 'summarize' ? 'bg-blue-500 text-white' : summaryProgress.phase === 'merge' ? 'bg-blue-100 text-blue-600 dark:bg-blue-900/40 dark:text-blue-300' : 'bg-gray-100 text-gray-500 dark:bg-gray-700'}`}>② 逐份总结</span>
+                    <span className="text-gray-500 dark:text-gray-400">→</span>
+                    <span className={`px-2 py-0.5 rounded-full ${summaryProgress.phase === 'merge' ? 'bg-blue-500 text-white' : 'bg-gray-100 text-gray-500 dark:text-gray-400 dark:bg-gray-700'}`}>③ 合并</span>
                   </div>
                   {/* 进度条 */}
                   <div className="h-2 bg-gray-200 dark:bg-gray-700 rounded-full overflow-hidden mb-3">
@@ -1148,7 +1148,7 @@ const KnowledgeBase: React.FC = () => {
                 ))}
               </div>
             ) : (
-              <p className="text-center text-sm text-gray-400 py-4 mb-3">暂无分类，请新建分类</p>
+              <p className="text-center text-sm text-gray-500 dark:text-gray-400 py-4 mb-3">暂无分类，请新建分类</p>
             )}
 
             {/* 新建分类 */}
@@ -1206,7 +1206,7 @@ const KnowledgeBase: React.FC = () => {
               <span className="font-medium text-gray-800 dark:text-white">帮我记</span>
               <button
                 onClick={() => setNoteSettingsOpen(true)}
-                className="w-7 h-7 flex items-center justify-center rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700 text-gray-400 dark:text-gray-300"
+                className="w-7 h-7 flex items-center justify-center rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700 text-gray-500 dark:text-gray-300"
                 title="转换设置">
                 <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" /><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" /></svg>
               </button>
@@ -1218,10 +1218,10 @@ const KnowledgeBase: React.FC = () => {
 
           {/* 分类选择 */}
           <div className="px-4 pt-3">
-            <div className="text-xs text-gray-400 mb-1.5">保存到分类</div>
+            <div className="text-xs text-gray-500 dark:text-gray-400 mb-1.5">保存到分类</div>
             <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
               {allCategories.length === 0 && !noteNewCategory.trim() && (
-                <span className="text-xs text-gray-400 py-1">暂无分类，请在下方新建</span>
+                <span className="text-xs text-gray-500 dark:text-gray-400 py-1">暂无分类，请在下方新建</span>
               )}
               {allCategories.map((cat) => (
                 <button
@@ -1244,7 +1244,7 @@ const KnowledgeBase: React.FC = () => {
 
           {/* 文本输入区 */}
           <div className="flex-1 min-h-0 px-4 pt-3 pb-2 flex flex-col">
-            <div className="text-xs text-gray-400 mb-1.5">粘贴识别/记录的内容（留空则让 AI 撰写；不选分类时 AI 自动识别分类）</div>
+            <div className="text-xs text-gray-500 dark:text-gray-400 mb-1.5">粘贴识别/记录的内容（留空则让 AI 撰写；不选分类时 AI 自动识别分类）</div>
             <textarea
               value={noteText}
               onChange={(e) => setNoteText(e.target.value)}
@@ -1256,7 +1256,7 @@ const KnowledgeBase: React.FC = () => {
           {/* 已开启转换提示 */}
           {activeConversions.length > 0 ? (
             <div className="px-4 pb-2">
-              <div className="text-[11px] text-gray-400">
+              <div className="text-[11px] text-gray-500 dark:text-gray-400">
                 转换已开启：{activeConversions.join('、')}
               </div>
             </div>
@@ -1264,7 +1264,7 @@ const KnowledgeBase: React.FC = () => {
             <div className="px-4 pb-2">
               <button
                 onClick={() => setNoteSettingsOpen(true)}
-                className="text-[11px] text-amber-500 hover:text-amber-600">
+                className="text-[11px] text-amber-700 dark:text-amber-400 hover:text-amber-600">
                 ⚠ 未开启转换规则，内容将原样保存（点击开启）
               </button>
             </div>
@@ -1313,7 +1313,7 @@ const KnowledgeBase: React.FC = () => {
                     className="mt-0.5 w-4 h-4 accent-blue-500" />
                   <span className="flex-1">
                     <span className="block text-sm text-gray-800 dark:text-white">{label}</span>
-                    <span className="block text-xs text-gray-400 mt-0.5">{desc}</span>
+                    <span className="block text-xs text-gray-500 dark:text-gray-400 mt-0.5">{desc}</span>
                   </span>
                 </label>
               ))}

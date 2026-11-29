@@ -164,11 +164,11 @@ const Result: React.FC = () => {
           </div>
           <div className="grid grid-cols-4 gap-2 mb-4">
             <div className="p-2 bg-green-50 dark:bg-green-900/30 rounded-lg">
-              <div className="text-xl font-bold text-green-600 dark:text-green-400">{correctCount}</div>
+              <div className="text-xl font-bold text-green-700 dark:text-green-400">{correctCount}</div>
               <div className="text-xs text-gray-500 dark:text-gray-400">正确</div>
             </div>
             <div className="p-2 bg-orange-50 dark:bg-orange-900/30 rounded-lg">
-              <div className="text-xl font-bold text-orange-500 dark:text-orange-400">{partialCount}</div>
+              <div className="text-xl font-bold text-orange-700 dark:text-orange-400">{partialCount}</div>
               <div className="text-xs text-gray-500 dark:text-gray-400">部分正确</div>
             </div>
             <div className="p-2 bg-red-50 dark:bg-red-900/30 rounded-lg">
@@ -176,7 +176,7 @@ const Result: React.FC = () => {
               <div className="text-xs text-gray-500 dark:text-gray-400">错误</div>
             </div>
             <div className="p-2 bg-gray-50 dark:bg-gray-700 rounded-lg">
-              <div className="text-xl font-bold text-gray-400 dark:text-gray-500">{unansweredCount}</div>
+              <div className="text-xl font-bold text-gray-500 dark:text-gray-400">{unansweredCount}</div>
               <div className="text-xs text-gray-500 dark:text-gray-400">未答</div>
             </div>
           </div>

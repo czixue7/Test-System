@@ -236,9 +236,9 @@ const Home: React.FC = () => {
                   <div className="flex-1 min-h-0 overflow-y-auto">
                     {banks.map((bank) => (
                       <button key={bank.id} onClick={() => handleSelectBank(bank.id)} className={`w-full px-4 py-3 text-left flex items-center gap-3 transition-colors ${currentBankId === bank.id ? 'bg-blue-50 text-blue-600 dark:bg-blue-900/30 dark:text-blue-300' : 'hover:bg-gray-50 text-gray-700 dark:hover:bg-gray-700 dark:text-gray-300'}`}>
-                        {currentBankId === bank.id && <svg className="w-5 h-5 text-blue-500 dark:text-blue-300 flex-shrink-0" fill="currentColor" viewBox="0 0 20 20"><path fillRule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clipRule="evenodd" /></svg>}
+                        {currentBankId === bank.id && <svg className="w-5 h-5 text-blue-600 dark:text-blue-300 flex-shrink-0" fill="currentColor" viewBox="0 0 20 20"><path fillRule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clipRule="evenodd" /></svg>}
                         <span className="font-medium flex-1 break-words leading-snug">{bank.name}</span>
-                        <span className="text-sm text-gray-400 flex-shrink-0">{bank.questions.length} 题</span>
+                        <span className="text-sm text-gray-500 dark:text-gray-400 flex-shrink-0">{bank.questions.length} 题</span>
                       </button>
                     ))}
                   </div>
@@ -267,11 +267,11 @@ const Home: React.FC = () => {
             <div className="text-xs text-gray-500 mt-1 dark:text-gray-400">总题数</div>
           </div>
           <div className="im-stat-card">
-            <div className="im-stat-value text-red-500 dark:text-red-400">{wrongQuestions.length}</div>
+            <div className="im-stat-value text-red-600 dark:text-red-400">{wrongQuestions.length}</div>
             <div className="text-xs text-gray-500 mt-1 dark:text-gray-400">错题数</div>
           </div>
           <div className="im-stat-card">
-            <div className="im-stat-value text-yellow-500 dark:text-yellow-400">{commonQuestions.length}</div>
+            <div className="im-stat-value text-yellow-700 dark:text-yellow-400">{commonQuestions.length}</div>
             <div className="text-xs text-gray-500 mt-1 dark:text-gray-400">收藏数</div>
           </div>
         </div>
@@ -385,7 +385,7 @@ const Home: React.FC = () => {
                 </div>
                 <div className="flex flex-col items-center gap-1 flex-shrink-0 -mt-2">
                   {isBuiltInBank(currentBank.id) && <span className="px-2 py-0.5 bg-blue-100 text-blue-600 text-xs rounded-full dark:bg-blue-900 dark:text-blue-300">内置</span>}
-                  {banks.length > 1 && <svg className={`w-5 h-5 text-gray-400 transition-transform duration-200 ${isBankListExpanded ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" /></svg>}
+                  {banks.length > 1 && <svg className={`w-5 h-5 text-gray-500 dark:text-gray-400 transition-transform duration-200 ${isBankListExpanded ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" /></svg>}
                 </div>
               </div>
             </div>
@@ -393,10 +393,10 @@ const Home: React.FC = () => {
               <div className="absolute left-0 right-0 top-full mt-1 max-h-60 overflow-y-auto bg-white dark:bg-gray-800 border border-gray-100 dark:border-gray-700 shadow-lg z-10 rounded-2xl" onWheel={(e) => e.stopPropagation()}>
                 {banks.map((bank) => (
                   <button key={bank.id} onClick={() => handleSelectBank(bank.id)} className={`w-full px-4 py-3 text-left flex items-center gap-3 transition-colors ${currentBankId === bank.id ? 'bg-blue-50 text-blue-600 dark:bg-blue-900/30 dark:text-blue-300' : 'hover:bg-gray-50 text-gray-700 dark:hover:bg-gray-700 dark:text-gray-300'}`}>
-                    {currentBankId === bank.id && <svg className="w-5 h-5 text-blue-500 dark:text-blue-300 flex-shrink-0" fill="currentColor" viewBox="0 0 20 20"><path fillRule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clipRule="evenodd" /></svg>}
+                    {currentBankId === bank.id && <svg className="w-5 h-5 text-blue-600 dark:text-blue-300 flex-shrink-0" fill="currentColor" viewBox="0 0 20 20"><path fillRule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clipRule="evenodd" /></svg>}
                     <span className="font-medium flex-1 truncate">{bank.name}</span>
                     <div className="flex items-center gap-2 flex-shrink-0">
-                      <span className="text-sm text-gray-400">{bank.questions.length} 题</span>
+                      <span className="text-sm text-gray-500 dark:text-gray-400">{bank.questions.length} 题</span>
                       {isBuiltInBank(bank.id) && <span className="px-1.5 py-0.5 bg-blue-100 text-blue-600 text-xs rounded dark:bg-blue-900 dark:text-blue-300">内置</span>}
                     </div>
                   </button>
@@ -464,11 +464,11 @@ const Home: React.FC = () => {
             <div className="text-xs text-gray-500 dark:text-gray-400">总题数</div>
           </div>
           <div className="bg-white rounded-xl p-3 text-center shadow-sm dark:bg-gray-800">
-            <div className="text-2xl font-bold text-red-500 dark:text-red-400">{wrongQuestions.length}</div>
+            <div className="text-2xl font-bold text-red-600 dark:text-red-400">{wrongQuestions.length}</div>
             <div className="text-xs text-gray-500 dark:text-gray-400">错题数</div>
           </div>
           <div className="bg-white rounded-xl p-3 text-center shadow-sm dark:bg-gray-800">
-            <div className="text-2xl font-bold text-yellow-500 dark:text-yellow-400">{commonQuestions.length}</div>
+            <div className="text-2xl font-bold text-yellow-700 dark:text-yellow-400">{commonQuestions.length}</div>
             <div className="text-xs text-gray-500 dark:text-gray-400">收藏数</div>
           </div>
         </div>
@@ -505,7 +505,7 @@ const Home: React.FC = () => {
             <div className="space-y-3">
               <button onClick={() => { setShowAddModal(false); navigate('/import'); }} className="w-full flex items-center gap-3 p-4 rounded-xl border-2 border-gray-200 hover:border-blue-500 hover:bg-blue-50 transition-all dark:border-gray-700 dark:hover:border-blue-400 dark:hover:bg-blue-900/30">
                 <div className="w-10 h-10 bg-green-100 rounded-full flex items-center justify-center dark:bg-green-900">
-                  <svg className="w-5 h-5 text-green-600 dark:text-green-300" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" /></svg>
+                  <svg className="w-5 h-5 text-green-700 dark:text-green-300" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" /></svg>
                 </div>
                 <div className="text-left">
                   <div className="font-medium text-gray-800 dark:text-white">导入题库</div>

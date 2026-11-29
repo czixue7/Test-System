@@ -32,10 +32,10 @@ const SHIFT_LABEL: Record<DutyShiftType, string> = {
 
 // 与 DutySchedule 的 GROUP_COLOR 保持一致的班组徽章配色（软件全局统一）
 const GROUP_BADGE: Record<string, string> = {
-  A: 'bg-orange-500 text-white',
-  B: 'bg-blue-500 text-white',
-  C: 'bg-purple-500 text-white',
-  D: 'bg-emerald-500 text-white'
+  A: 'bg-orange-700 text-white',
+  B: 'bg-blue-600 text-white',
+  C: 'bg-purple-700 text-white',
+  D: 'bg-emerald-700 text-white'
 };
 
 // 某一天实际在岗班组字母（与主日历/DutySchedule.dateGroups 规则一致）：
@@ -134,10 +134,10 @@ const SwapPersonnelModal: React.FC<SwapPersonnelModalProps> = ({ open, date, tar
       <>
         {rotationShifts.length > 0 && (
           <div>
-            <div className="flex items-center gap-1.5 px-1 pt-1 pb-2 text-xs font-medium text-gray-400 dark:text-gray-500">
+            <div className="flex items-center gap-1.5 px-1 pt-1 pb-2 text-xs font-medium text-gray-500 dark:text-gray-400">
               <span className="inline-block w-1 h-3 rounded bg-blue-400" />
               轮班组（{blockTitle(rotationShifts)}）
-              <span className="text-gray-300 dark:text-gray-600">（{rotationShifts.length}人）</span>
+              <span className="text-gray-500 dark:text-gray-400">（{rotationShifts.length}人）</span>
             </div>
             <div className="grid grid-cols-2 gap-2">
               {rotationShifts.map((s) => {
@@ -163,7 +163,7 @@ const SwapPersonnelModal: React.FC<SwapPersonnelModalProps> = ({ open, date, tar
                     ) : (
                       <span className="w-6 h-5 flex items-center justify-center rounded-md bg-gray-400 text-white text-[10px] font-bold">长</span>
                     )}
-                    <span className="text-xs text-gray-400">{SHIFT_LABEL[s.shiftType] || s.shiftType}</span>
+                    <span className="text-xs text-gray-500 dark:text-gray-400">{SHIFT_LABEL[s.shiftType] || s.shiftType}</span>
                   </span>
                   </button>
                 );
@@ -182,10 +182,10 @@ const SwapPersonnelModal: React.FC<SwapPersonnelModalProps> = ({ open, date, tar
         {groupsOfDay(sourceShifts).map((g) => (
           <span key={g} className={`ml-1.5 inline-flex w-6 h-5 items-center justify-center rounded-md text-[10px] font-bold ${GROUP_BADGE[g]}`}>{g}</span>
         ))}
-        <span className="ml-1.5 text-gray-400">要换出的人员（可多选）</span>
+        <span className="ml-1.5 text-gray-500 dark:text-gray-400">要换出的人员（可多选）</span>
       </p>
       {sourceShifts.length === 0 ? (
-        <p className="text-center text-sm text-gray-400 py-6">当天无班次人员</p>
+        <p className="text-center text-sm text-gray-500 dark:text-gray-400 py-6">当天无班次人员</p>
       ) : (
         renderPersonList(sourceShifts, selectedSource, (id) => toggle(selectedSource, setSelectedSource, id))
       )}
@@ -201,10 +201,10 @@ const SwapPersonnelModal: React.FC<SwapPersonnelModalProps> = ({ open, date, tar
         {groupsOfDay(targetShifts).map((g) => (
           <span key={g} className={`ml-1.5 inline-flex w-6 h-5 items-center justify-center rounded-md text-[10px] font-bold ${GROUP_BADGE[g]}`}>{g}</span>
         ))}
-        <span className="ml-1.5 text-gray-400">要换出的人员（可多选，数量可与左侧不同）</span>
+        <span className="ml-1.5 text-gray-500 dark:text-gray-400">要换出的人员（可多选，数量可与左侧不同）</span>
       </p>
       {targetShifts.length === 0 ? (
-        <p className="text-center text-sm text-gray-400 py-6">目标日期无班次人员</p>
+        <p className="text-center text-sm text-gray-500 dark:text-gray-400 py-6">目标日期无班次人员</p>
       ) : (
         renderPersonList(targetShifts, selectedTarget, (id) => toggle(selectedTarget, setSelectedTarget, id))
       )}
@@ -233,10 +233,10 @@ const SwapPersonnelModal: React.FC<SwapPersonnelModalProps> = ({ open, date, tar
                   ) : (
                     <span className="w-5 h-4 flex items-center justify-center rounded bg-gray-400 text-white text-[9px] font-bold">长</span>
                   )}
-                  <span className="text-xs text-gray-400">{SHIFT_LABEL[p.from.shiftType] || p.from.shiftType}</span>
+                  <span className="text-xs text-gray-500 dark:text-gray-400">{SHIFT_LABEL[p.from.shiftType] || p.from.shiftType}</span>
                 </span>
               </div>
-              <svg className="w-4 h-4 text-blue-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4" /></svg>
+              <svg className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4" /></svg>
               <div className="min-w-0 text-left">
                 <span className="block text-sm text-gray-800 dark:text-white">{renderPersonName(p.to)}</span>
                 <span className="flex items-center gap-1 mt-0.5">
@@ -247,7 +247,7 @@ const SwapPersonnelModal: React.FC<SwapPersonnelModalProps> = ({ open, date, tar
                   ) : (
                     <span className="w-5 h-4 flex items-center justify-center rounded bg-gray-400 text-white text-[9px] font-bold">长</span>
                   )}
-                  <span className="text-xs text-gray-400">{SHIFT_LABEL[p.to.shiftType] || p.to.shiftType}</span>
+                  <span className="text-xs text-gray-500 dark:text-gray-400">{SHIFT_LABEL[p.to.shiftType] || p.to.shiftType}</span>
                 </span>
               </div>
             </div>
@@ -262,7 +262,7 @@ const SwapPersonnelModal: React.FC<SwapPersonnelModalProps> = ({ open, date, tar
       <div className="flex items-center justify-between px-5 py-3 border-b border-gray-100 dark:border-gray-700">
         <div>
           <h2 className="text-lg font-semibold dark:text-white">人员交换</h2>
-          <p className="text-xs text-gray-400 mt-0.5">第 {step} / 3 步</p>
+          <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">第 {step} / 3 步</p>
         </div>
         <button onClick={onClose} className="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700 dark:text-gray-400">
           <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>

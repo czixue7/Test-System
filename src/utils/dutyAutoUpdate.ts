@@ -7,6 +7,7 @@ import { fetchDutyIndex, findPublishedDuty } from './dutyScheduleIndex';
 import { downloadPublishedDuty } from './publishedDuty';
 import { canonicalJson } from './dataSyncMerge';
 import { dutyWithSharedAnnotations, preserveSharedAnnotations, sharedDutyReference } from './sharedDutyAnnotations';
+import { DUTY_PARSER_VERSION } from './dutyParsers/types';
 
 type PublishedDuty = Omit<DutySchedule, 'id' | 'createdAt' | 'updatedAt'>;
 type DutyContent = Pick<DutySchedule, 'name' | 'description' | 'shifts' | 'drills' | 'roles' | 'weekDrills'>;
@@ -199,6 +200,7 @@ export async function bindUnlinkedDuties(): Promise<number> {
           sourceSha: item.sha,
           sourceDrills: published.drills,
           sourceRoles: published.roles,
+          parsedVersion: DUTY_PARSER_VERSION,
         },
         published,
         await sharedSnapshot(item.filename),
@@ -256,7 +258,9 @@ async function run(options: DutyAutoUpdateOptions): Promise<DutyAutoUpdateResult
       if (!current || current.sourceSha !== duty.sourceSha || current.sourceFilename !== duty.sourceFilename) continue;
       const binding = { sourceFilename: item.filename, sourceType: source };
       const refreshReference = !!(current.sharedAnnotations && current.locallyEdited);
-      if (current.sourceSha && current.sourceSha === item.sha && !refreshReference) {
+      // 旧版本解析出的记录缺少后来新增的字段（如周演练）：即使哈希一致也要重新下载解析一次。
+      const needsReparse = current.parsedVersion !== DUTY_PARSER_VERSION;
+      if (current.sourceSha && current.sourceSha === item.sha && !refreshReference && !needsReparse) {
         // 旧版可能先记下了新哈希和基准，却仍显示旧岗位。用已保存的基准修复未编辑的表。
         if (current.locallyEdited) continue;
         const roles = current.sourceRoles ?? current.roles;
@@ -283,7 +287,8 @@ async function run(options: DutyAutoUpdateOptions): Promise<DutyAutoUpdateResult
       store.applyRemoteDuty(latest.id, {
         ...(changed ? merged : { description: merged.description }),
         ...(shared ? { sharedAnnotations: shared, locallyEdited: false } : {}),
-        ...binding
+        ...binding,
+        parsedVersion: DUTY_PARSER_VERSION,
       }, item.sha, { drills: published.drills, roles: published.roles });
       if (displayChanged) updatedNames.push(merged.name);
     } catch (error) {

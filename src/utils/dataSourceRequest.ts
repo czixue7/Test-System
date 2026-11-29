@@ -60,16 +60,23 @@ function transientRequestError(error: unknown): boolean {
   return /TimeoutError|AbortError|timed?\s*out|timeout|Failed to fetch|fetch failed|NetworkError|network request failed|error sending request|connection (?:refused|reset|closed)/i.test(message);
 }
 
-export function sourceRequestError(error: unknown, method = "GET"): string {
+export function sourceRequestError(error: unknown, method = "GET", url?: string): string {
   const message = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+  // 带上实际请求的地址：同一密钥常同时配置局域网与公网地址，缺了地址无法判断是哪一条连不上。
+  let target = "";
+  try {
+    if (url) target = `（${new URL(url).host}）`;
+  } catch {
+    target = "";
+  }
   if (/TimeoutError|AbortError|timed?\s*out|timeout/i.test(message))
     return method === "PUT"
       ? "发送超时，同步结果尚未确认；请手动重试以重新核对"
-      : "连接超时，请检查电脑服务是否启动、网络是否正常，然后重试";
+      : `连接超时${target}，请检查电脑服务是否启动、网络是否正常，然后重试`;
   if (transientRequestError(error))
     return method === "PUT"
       ? "连接中断，同步结果尚未确认；请检查网络后重新同步"
-      : "无法连接电脑服务，请检查服务地址、网络和浏览器跨域设置";
+      : `无法连接电脑服务${target}，请检查服务地址、网络和浏览器跨域设置`;
   return error instanceof Error ? error.message : String(error);
 }
 
@@ -124,7 +131,7 @@ export async function sourceRequest<T>(
       break;
     } catch (error) {
       if (method === "GET" && attempt === 0 && transientRequestError(error)) continue;
-      throw new Error(sourceRequestError(error, method));
+      throw new Error(sourceRequestError(error, method, url));
     }
   }
   let data: any;

@@ -144,6 +144,11 @@ pub fn resource(config: &Config, path: &str) -> (String, Option<String>) {
         _ if path.starts_with("/api/v1/sync/") => match path.rsplit('/').next().unwrap_or("") {
             "knowledge" => "知识库个人同步", "summaries" => "总结个人同步", "chat" => "AI 聊天个人同步", "config" => "API 配置同步", _ => "已停用或无效的同步请求",
         },
+        // 共享值班表标注走长轮询，单独命名，便于在流量历史里认出是哪台设备提交/订阅的标注。
+        _ if path.starts_with("/api/v1/duty-shared/watch/") => "值班表标注 · 订阅",
+        _ if path.starts_with("/api/v1/duty-shared/sheet/") => "值班表标注 · 提交",
+        _ if path.starts_with("/api/v1/duty-shared/") => "值班表标注",
+        _ if path.starts_with("/api/v1/duty-approvals") => "值班表标注 · 审批",
         _ if path.starts_with("/api/v1/images/") => "题库图片目录",
         _ => "其他服务请求",
     };

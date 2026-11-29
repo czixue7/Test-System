@@ -3,6 +3,7 @@ import { persist, createJSONStorage } from 'zustand/middleware';
 import { DutySchedule, SharedDutySnapshot, SharedDutyState } from '../types';
 import { getStoreValue, setStoreValue } from '../utils/tauriStore';
 import { diffAgainstPublished, initialSharedAnnotations, queueSharedAnnotations, sharedDutyReference } from '../utils/sharedDutyAnnotations';
+import { DUTY_PARSER_VERSION } from '../utils/dutyParsers/types';
 
 function generateId(): string {
   return Date.now().toString(36) + Math.random().toString(36).substr(2);
@@ -22,7 +23,7 @@ interface DutyScheduleState {
   /** 把未绑定来源的本地值班表绑定到云端同名发布表，并把两边差异作为待提交修改 */
   bindDutyToSource: (
     id: string,
-    patch: Pick<DutySchedule, 'sourceFilename' | 'sourceType' | 'sourceSha' | 'sourceDrills' | 'sourceRoles'>,
+    patch: Pick<DutySchedule, 'sourceFilename' | 'sourceType' | 'sourceSha' | 'sourceDrills' | 'sourceRoles' | 'parsedVersion'>,
     published: Pick<DutySchedule, 'drills' | 'roles' | 'shifts'>,
     snapshot?: SharedDutySnapshot
   ) => void;
@@ -81,6 +82,7 @@ export const useDutyScheduleStore = create<DutyScheduleState>()(
           ...dutyData,
           sourceDrills: dutyData.drills ?? [],
           sourceRoles: dutyData.roles ?? [],
+          parsedVersion: DUTY_PARSER_VERSION,
           id,
           createdAt: now,
           updatedAt: now
@@ -103,6 +105,7 @@ export const useDutyScheduleStore = create<DutyScheduleState>()(
           sourceFilename: filename,
           sourceDrills: dutyData.drills,
           sourceRoles: dutyData.roles,
+          parsedVersion: DUTY_PARSER_VERSION,
           createdAt: now,
           updatedAt: now
         };

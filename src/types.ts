@@ -295,6 +295,8 @@ export interface DutySchedule {
   sourceRoles?: DutyRoleAssignment[];
   locallyEdited?: boolean;
   sharedAnnotations?: SharedDutyState;
+  /** 本地记录使用的解析器能力版本；低于当前版本时自动更新会重新下载补全新字段 */
+  parsedVersion?: number;
 }
 
 // 索引文件中的一项（与 BankIndexItem 对应）

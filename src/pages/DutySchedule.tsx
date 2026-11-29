@@ -11,7 +11,7 @@ import Modal from '../components/Modal';
 import DrillEditModal from './duty/DrillEditModal';
 import RoleEditModal from './duty/RoleEditModal';
 import DutyTagModal, { DutyTagKind, DutyTagPerson, sortDutyTags } from './duty/DutyTagModal';
-import { applyDutyRoleEdits, dutyLeaderLabel, dutyPostKind, normalizeRolePersonOrder, postLabel, roleShiftCategory, RoleNameChange } from '../utils/dutyRoleEdits';
+import { applyDutyRoleEdits, dutyLeaderLabel, dutyPostKind, normalizeRolePersonOrder, postLabel, roleShiftCategory, sortRolePosts, RoleNameChange } from '../utils/dutyRoleEdits';
 import SwapPersonnelModal from './duty/SwapPersonnelModal';
 import { fetchDutyIndex, checkDutyStatus } from '../utils/dutyScheduleIndex';
 import { downloadPublishedDuty } from '../utils/publishedDuty';
@@ -29,17 +29,17 @@ const SHIFT_LABEL: Record<DutyShiftType, string> = {
 
 // 班组颜色映射
 const GROUP_COLOR: Record<string, string> = {
-  A: 'bg-orange-500 text-white',
-  B: 'bg-blue-500 text-white',
-  C: 'bg-purple-500 text-white',
-  D: 'bg-emerald-500 text-white'
+  A: 'bg-orange-700 text-white',
+  B: 'bg-blue-600 text-white',
+  C: 'bg-purple-700 text-white',
+  D: 'bg-emerald-700 text-white'
 };
 
 const SHIFT_COLOR: Record<DutyShiftType, { badge: string; ring: string }> = {
-  morning: { badge: 'bg-orange-500/90 text-white',  ring: 'ring-orange-400' },
-  noon:    { badge: 'bg-blue-500/90 text-white',    ring: 'ring-blue-400' },
-  night:   { badge: 'bg-purple-500/90 text-white', ring: 'ring-purple-400' },
-  allday:  { badge: 'bg-emerald-500/90 text-white', ring: 'ring-emerald-400' }
+  morning: { badge: 'bg-orange-700/90 text-white',  ring: 'ring-orange-400' },
+  noon:    { badge: 'bg-blue-600/90 text-white',    ring: 'ring-blue-400' },
+  night:   { badge: 'bg-purple-700/90 text-white', ring: 'ring-purple-400' },
+  allday:  { badge: 'bg-emerald-700/90 text-white', ring: 'ring-emerald-400' }
 };
 
 const WEEKDAYS_CN = ['日', '一', '二', '三', '四', '五', '六'];
@@ -187,7 +187,10 @@ const DutySchedule: React.FC = () => {
   const [swapTargetDate, setSwapTargetDate] = useState<string | null>(null);
   const [roleEditOpen, setRoleEditOpen] = useState(false);
   // 班组卡片点击后按姓名分组展示的全部标签
-  const [tagModal, setTagModal] = useState<{ title: string; subtitle: string; persons: DutyTagPerson[] } | null>(null);
+  const [tagModal, setTagModal] = useState<{
+    title: string; subtitle: string; persons: DutyTagPerson[];
+    date: string; group: string; category: 'white' | 'night';
+  } | null>(null);
   // 名单缓存：切换日期、自动同步或导入重算导致数据短暂为空时沿用上一次名单，
   // 避免班组卡片的名单区在数据就绪前被卸载，闪出「无名单」空态。
   const rosterCacheRef = useRef(new Map<string, DutyTagPerson[]>());
@@ -245,7 +248,57 @@ const DutySchedule: React.FC = () => {
     showSuccess(sharedReference ? '岗位修改已保存，正在同步' : '岗位划分已更新');
   };
 
+  // 标签拖动：把某人当天的岗位标签移给同班组另一人，原持有人若当天没有岗位则显示为「当班」。
+  // 只改当天这一条岗位记录，不做全表改名。
+  const applyRolePatch = (
+    date: string, group: string, category: 'white' | 'night',
+    patch: (role: DutyRoleAssignment) => DutyRoleAssignment | null,
+  ): boolean => {
+    if (!currentDuty) return false;
+    const basis = editBasis ?? currentDuty;
+    const target = findRole(date, group, category);
+    if (!target) return false;
+    const next = patch(target);
+    if (!next) return false;
+    const roles = (basis.roles || []).map((role) => (
+      role.date === target.date && role.group === target.group
+        && roleShiftCategory(role.shiftType) === roleShiftCategory(target.shiftType)
+        ? next
+        : role
+    ));
+    updateDuty(currentDuty.id, { roles }, basis);
+    return true;
+  };
+
+  const handleMoveDutyTag = (fromPerson: string, label: string, toPerson: string): boolean => {
+    if (!tagModal) return false;
+    const { date, group, category } = tagModal;
+    return applyRolePatch(date, group, category, (role) => {
+      const source = role.posts.find((post) => post.person.trim() === fromPerson && postLabel(post.name) === label);
+      if (!source) return null;
+      if (role.posts.some((post) => post.person.trim() === toPerson && postLabel(post.name) === label)) return null;
+      const posts = role.posts.filter((post) => !(post.person.trim() === fromPerson && postLabel(post.name) === label));
+      return { ...role, posts: sortRolePosts([...posts, { ...source, person: toPerson }]) };
+    });
+  };
+
+  const handleRenameDutyTag = (person: string, label: string, nextLabel: string): boolean => {
+    if (!tagModal) return false;
+    const { date, group, category } = tagModal;
+    const name = nextLabel.trim();
+    if (!name) return false;
+    return applyRolePatch(date, group, category, (role) => {
+      const index = role.posts.findIndex((post) => post.person.trim() === person && postLabel(post.name) === label);
+      if (index < 0) return null;
+      const posts = role.posts.map((post, i) => (i === index
+        ? { ...post, name, kind: dutyPostKind(name) }
+        : post));
+      return { ...role, posts: sortRolePosts(posts) };
+    });
+  };
+
   // 人员交换：整体替换班次列表（swapPersonnel 已在弹窗内完成对调）
+
   const handleApplySwap = (newShifts: DutyShift[]) => {
     if (!currentDuty) return;
     updateDuty(currentDuty.id, { shifts: newShifts }, editBasis ?? currentDuty);
@@ -824,9 +877,9 @@ const DutySchedule: React.FC = () => {
           </div>
         </header>
         <div className="max-w-lg mx-auto px-4 py-4 space-y-3">
-          {loadingRemote && <div className="text-center text-gray-400 py-12">加载中...</div>}
+          {loadingRemote && <div className="text-center text-gray-500 dark:text-gray-400 py-12">加载中...</div>}
           {remoteError && !loadingRemote && (
-            <div className="text-center py-12"><p className="text-red-500 mb-3">{remoteError}</p><button onClick={fetchRemoteDutyList} className="px-4 py-2 bg-blue-500 text-white rounded-lg">重试</button></div>
+            <div className="text-center py-12"><p className="text-red-600 dark:text-red-400 mb-3">{remoteError}</p><button onClick={fetchRemoteDutyList} className="px-4 py-2 bg-blue-500 text-white rounded-lg">重试</button></div>
           )}
           {!loadingRemote && !remoteError && remoteDuties.map((duty, idx) => {
             const needsUpdate = duty.hasUpdate;
@@ -838,8 +891,8 @@ const DutySchedule: React.FC = () => {
                     <h3 className="font-medium dark:text-white truncate text-sm">{duty.name}</h3>
                     <div className="text-[11px] text-gray-500 mt-0.5">
                       {duty.source === 'system' ? '系统' : '用户'}
-                      {needsUpdate && <span className="ml-2 text-orange-500">有更新</span>}
-                      {upToDate && <span className="ml-2 text-blue-500">已存在</span>}
+                      {needsUpdate && <span className="ml-2 text-orange-700 dark:text-orange-400">有更新</span>}
+                      {upToDate && <span className="ml-2 text-blue-600 dark:text-blue-400">已存在</span>}
                     </div>
                   </div>
                   <button onClick={() => handleDownloadRemote(duty, idx)} disabled={duty.downloading || upToDate}
@@ -851,7 +904,7 @@ const DutySchedule: React.FC = () => {
             );
           })}
           {!loadingRemote && !remoteError && remoteDuties.length === 0 && (
-            <div className="text-center text-gray-400 py-12">暂无可下载的值班表</div>
+            <div className="text-center text-gray-500 dark:text-gray-400 py-12">暂无可下载的值班表</div>
           )}
         </div>
       </div>
@@ -877,7 +930,7 @@ const DutySchedule: React.FC = () => {
             className="absolute left-1/2 -translate-x-1/2 max-w-[55%] flex items-center gap-1 px-2 py-1 rounded-lg text-base font-semibold text-gray-800 dark:text-white hover:bg-gray-100 dark:hover:bg-gray-800">
             <span className="truncate">{currentDuty ? currentDuty.name : '值班表'}</span>
             {duties.length > 1 && (
-              <svg className="w-4 h-4 shrink-0 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" /></svg>
+              <svg className="w-4 h-4 shrink-0 text-gray-500 dark:text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" /></svg>
             )}
           </button>
           <div className="flex items-center gap-1">
@@ -929,7 +982,7 @@ const DutySchedule: React.FC = () => {
               <div className="flex items-center gap-1.5 font-semibold leading-none">
                 <span className="shrink-0">换出：{longPressDate}</span>
                 {(dateGroups.get(longPressDate) || []).map((g) => (
-                  <span key={g} className={`w-6 h-5 flex items-center justify-center rounded-md text-[10px] font-bold ${GROUP_COLOR[g] || 'bg-gray-400 text-white'}`}>{g}</span>
+                  <span key={g} className={`w-6 h-5 flex items-center justify-center rounded-md text-[10px] font-bold ${GROUP_COLOR[g] || 'bg-gray-600 text-white'}`}>{g}</span>
                 ))}
               </div>
               <div className="mt-1 leading-snug whitespace-normal">→ 请点击日历上有排班的日期作为换入目标</div>
@@ -975,7 +1028,7 @@ const DutySchedule: React.FC = () => {
         {/* 星期表头 */}
         <div className="duty-weekdays grid grid-cols-7 mb-1">
           {WEEKDAYS_CN.map((w, i) => (
-            <div key={w} className={`text-center text-xs py-1 ${i === 0 || i === 6 ? 'text-red-400' : 'text-gray-400 dark:text-gray-500'}`}>
+            <div key={w} className={`text-center text-xs py-1 ${i === 0 || i === 6 ? 'text-red-600 dark:text-red-400' : 'text-gray-500 dark:text-gray-400'}`}>
               {w}
             </div>
           ))}
@@ -1017,10 +1070,15 @@ const DutySchedule: React.FC = () => {
                 {cell.inMonth && hasDuty && (
                   <span className="duty-day-badges" style={{
                     gridTemplateColumns: `repeat(${Math.max(1, groups.length)}, minmax(0, 1fr))`,
-                    // 一张背景只横向分色，共用上下边缘，不再逐块栅格化 SVG 矩形。
+                    // 一张背景横向分色，相邻班组交界处留一段渐变过渡，避免硬切造成的错位与色差突兀。
                     backgroundImage: groups.length ? `linear-gradient(to right, ${groups.map((g, index) => {
                       const color = `var(--band-${['A', 'B', 'C', 'D'].includes(g) ? g : 'other'})`;
-                      return `${color} ${index * 100 / groups.length}%, ${color} ${(index + 1) * 100 / groups.length}%`;
+                      const width = 100 / groups.length;
+                      // 每个交界处取段宽的 18%，最多 4%，至少 1.5%，保证窄色块也能看出过渡。
+                      const blend = Math.min(4, Math.max(1.5, width * 0.18));
+                      const start = index * width + (index === 0 ? 0 : blend / 2);
+                      const end = (index + 1) * width - (index === groups.length - 1 ? 0 : blend / 2);
+                      return `${color} ${start}%, ${color} ${end}%`;
                     }).join(', ')})` : undefined,
                   }}>
                     {groups.map((g, index) => (
@@ -1046,10 +1104,10 @@ const DutySchedule: React.FC = () => {
                     W{weekDrills.week} · {weekDrills.start} ~ {weekDrills.end}
                   </span>
                 </div>
-                <span className="text-xs text-gray-400">共 {weekDrills.items.length} 项</span>
+                <span className="text-xs text-gray-500 dark:text-gray-400">共 {weekDrills.items.length} 项</span>
               </div>
               {weekDrills.items.length === 0 ? (
-                <div className="text-center py-4 text-sm text-gray-400">本周无演练安排</div>
+                <div className="text-center py-4 text-sm text-gray-500 dark:text-gray-400">本周无演练安排</div>
               ) : (
                 <div className="space-y-1.5">
                   {weekDrills.items.map((item, i) => (
@@ -1085,11 +1143,11 @@ const DutySchedule: React.FC = () => {
                 </div>
               </div>
               {selectedDayShifts.length === 0 && selectedSections.length === 0 ? (
-                <div className="text-center py-6 text-sm text-gray-400">当天无排班</div>
+                <div className="text-center py-6 text-sm text-gray-500 dark:text-gray-400">当天无排班</div>
               ) : (
                 <div className="space-y-3">
                   {selectedSections.length === 0 ? (
-                    <div className="text-center py-6 text-sm text-gray-400">当天无排班</div>
+                    <div className="text-center py-6 text-sm text-gray-500 dark:text-gray-400">当天无排班</div>
                   ) : selectedSections.map(sec => {
                       const g = sec.onDutyGroup;
                       const isNight = sec.shiftType === 'night';
@@ -1148,6 +1206,9 @@ const DutySchedule: React.FC = () => {
                             title: `${g ? `${g} 班组` : '长白班'} · ${shiftLabel}`,
                             subtitle: `${selectedDate} · 按姓名分组显示全部标签`,
                             persons: roster,
+                            date: selectedDate,
+                            group: g,
+                            category: sec.shiftType === 'night' ? 'night' : 'white',
                           })
                         : undefined;
                       return (
@@ -1270,15 +1331,15 @@ const DutySchedule: React.FC = () => {
                     onChange={(e) => handleFileSelected(e.target.files)}
                     className="hidden" />
                   <div className="w-12 h-12 mx-auto bg-blue-100 dark:bg-blue-900/30 rounded-full flex items-center justify-center mb-2">
-                    <svg className="w-6 h-6 text-blue-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" /></svg>
+                    <svg className="w-6 h-6 text-blue-600 dark:text-blue-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" /></svg>
                   </div>
                   <p className="text-sm font-medium text-gray-700 dark:text-white">选择文件上传</p>
-                  <p className="text-xs text-gray-400 mt-1">支持 Excel (.xlsx / .xls) / JSON (.json)</p>
+                  <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">支持 Excel (.xlsx / .xls) / JSON (.json)</p>
                 </label>
               </div>
 
               {importing && (
-                <div className="text-center py-4 text-sm text-blue-500">
+                <div className="text-center py-4 text-sm text-blue-600 dark:text-blue-400">
                   <svg className="w-5 h-5 animate-spin inline mr-2" fill="none" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" /><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" /></svg>
                   {importProgress || '解析中...'}
                 </div>
@@ -1320,13 +1381,13 @@ const DutySchedule: React.FC = () => {
                     </div>
                   )}
                   {(importPreview.preview.totalDrills || importPreview.preview.totalWeekDrills) ? (
-                    <div className="text-xs text-green-600 dark:text-green-400 mt-1">
+                    <div className="text-xs text-green-700 dark:text-green-400 mt-1">
                       {importPreview.preview.totalDrills ? `演练条目：${importPreview.preview.totalDrills} 条` : ''}
                       {importPreview.preview.totalDrills && importPreview.preview.totalWeekDrills ? ' · ' : ''}
                       {importPreview.preview.totalWeekDrills ? `周演练计划：${importPreview.preview.totalWeekDrills} 项` : ''}
                     </div>
                   ) : (
-                    <div className="text-xs text-amber-600 dark:text-amber-500 mt-1">
+                    <div className="text-xs text-amber-700 dark:text-amber-500 mt-1">
                       未识别到演练条目：Excel 需含「序号 / 演练场景」或「周次 / 演练名称」表头，JSON 需提供 drills / weekDrills
                     </div>
                   )}
@@ -1335,14 +1396,14 @@ const DutySchedule: React.FC = () => {
 
               <div className="flex items-center gap-2 py-1">
                 <div className="flex-1 h-px bg-gray-200 dark:bg-gray-700" />
-                <span className="text-xs text-gray-400">或</span>
+                <span className="text-xs text-gray-500 dark:text-gray-400">或</span>
                 <div className="flex-1 h-px bg-gray-200 dark:bg-gray-700" />
               </div>
 
               <button onClick={() => { closeAddModal(); openDownloadPanel(); }}
                 className="w-full flex items-center gap-3 p-4 rounded-xl border border-gray-200 dark:border-gray-700 hover:border-purple-500 hover:bg-purple-50/50 dark:hover:bg-purple-900/20 transition-colors">
                 <div className="w-10 h-10 bg-purple-100 dark:bg-purple-900/50 rounded-full flex items-center justify-center flex-shrink-0">
-                  <svg className="w-5 h-5 text-purple-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" /></svg>
+                  <svg className="w-5 h-5 text-purple-600 dark:text-purple-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" /></svg>
                 </div>
                 <div className="text-left">
                   <div className="font-medium text-gray-800 dark:text-white text-sm">从数据来源下载</div>
@@ -1404,9 +1465,9 @@ const DutySchedule: React.FC = () => {
             <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-gray-100 dark:border-gray-700">
               <div className="min-w-0">
                 <h3 className="text-base font-semibold text-gray-800 dark:text-white">切换值班表</h3>
-                <p className="mt-0.5 text-xs text-gray-400 dark:text-gray-500">共 {duties.length} 个值班表</p>
+                <p className="mt-0.5 text-xs text-gray-500 dark:text-gray-400">共 {duties.length} 个值班表</p>
               </div>
-              <button onClick={() => setShowDutySheet(false)} className="w-8 h-8 flex-shrink-0 flex items-center justify-center rounded-lg text-gray-400 hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-gray-700 dark:hover:text-gray-200">
+              <button onClick={() => setShowDutySheet(false)} className="w-8 h-8 flex-shrink-0 flex items-center justify-center rounded-lg text-gray-500 dark:text-gray-400 hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-gray-700 dark:hover:text-gray-200">
                 <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
               </button>
             </div>
@@ -1422,10 +1483,10 @@ const DutySchedule: React.FC = () => {
                         <span className={`truncate text-sm font-medium ${active ? 'text-blue-600 dark:text-blue-300' : 'text-gray-800 dark:text-gray-100'}`}>{duty.name}</span>
                         {active && <span className="flex-shrink-0 px-1.5 py-0.5 rounded-full text-[10px] leading-none bg-blue-500 text-white">当前</span>}
                       </div>
-                      <div className="mt-0.5 text-xs text-gray-400 dark:text-gray-500">{st ? st.count : duty.shifts.length} 条班次 · {st ? st.people : 0} 人</div>
+                      <div className="mt-0.5 text-xs text-gray-500 dark:text-gray-400">{st ? st.count : duty.shifts.length} 条班次 · {st ? st.people : 0} 人</div>
                     </button>
                     <button onClick={() => { setDutyToDelete(duty.id); setShowDeleteModal(true); }}
-                      className="w-7 h-7 flex-shrink-0 flex items-center justify-center rounded-lg text-gray-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20" title="删除该值班表">
+                      className="w-7 h-7 flex-shrink-0 flex items-center justify-center rounded-lg text-gray-500 dark:text-gray-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20" title="删除该值班表">
                       <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg>
                     </button>
                   </div>
@@ -1456,7 +1517,7 @@ const DutySchedule: React.FC = () => {
               <button onClick={() => { setEditBasis(currentDuty); setShowActionPanel(false); setDrillEditOpen(true); }}
                 className="w-full flex items-center gap-3 p-4 rounded-xl border border-gray-200 dark:border-gray-700 hover:border-blue-400 hover:bg-blue-50/50 dark:hover:bg-blue-900/20 transition-colors">
                 <div className="w-10 h-10 bg-blue-100 dark:bg-blue-900/50 rounded-full flex items-center justify-center flex-shrink-0">
-                  <svg className="w-5 h-5 text-blue-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" /></svg>
+                  <svg className="w-5 h-5 text-blue-600 dark:text-blue-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" /></svg>
                 </div>
                 <div className="text-left">
                   <div className="font-medium text-gray-800 dark:text-white text-sm">内容改写</div>
@@ -1466,7 +1527,7 @@ const DutySchedule: React.FC = () => {
               <button onClick={() => { setEditBasis(currentDuty); setShowActionPanel(false); setSwapTargetDate(null); setSwapPickTarget(true); }}
                 className="w-full flex items-center gap-3 p-4 rounded-xl border border-gray-200 dark:border-gray-700 hover:border-emerald-400 hover:bg-emerald-50/50 dark:hover:bg-emerald-900/20 transition-colors">
                 <div className="w-10 h-10 bg-emerald-100 dark:bg-emerald-900/50 rounded-full flex items-center justify-center flex-shrink-0">
-                  <svg className="w-5 h-5 text-emerald-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4" /></svg>
+                  <svg className="w-5 h-5 text-emerald-700 dark:text-emerald-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4" /></svg>
                 </div>
                 <div className="text-left">
                   <div className="font-medium text-gray-800 dark:text-white text-sm">人员交换</div>
@@ -1476,7 +1537,7 @@ const DutySchedule: React.FC = () => {
               <button onClick={() => { setEditBasis(currentDuty); setShowActionPanel(false); setRoleEditOpen(true); }}
                 className="w-full flex items-center gap-3 p-4 rounded-xl border border-gray-200 dark:border-gray-700 hover:border-purple-400 hover:bg-purple-50/50 dark:hover:bg-purple-900/20 transition-colors">
                 <div className="w-10 h-10 bg-purple-100 dark:bg-purple-900/50 rounded-full flex items-center justify-center flex-shrink-0">
-                  <svg className="w-5 h-5 text-purple-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" /></svg>
+                  <svg className="w-5 h-5 text-purple-600 dark:text-purple-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" /></svg>
                 </div>
                 <div className="text-left">
                   <div className="font-medium text-gray-800 dark:text-white text-sm">岗位改写</div>
@@ -1511,6 +1572,8 @@ const DutySchedule: React.FC = () => {
         title={tagModal?.title || ''}
         subtitle={tagModal?.subtitle}
         persons={tagModal?.persons || []}
+        onMoveTag={handleMoveDutyTag}
+        onRenameTag={handleRenameDutyTag}
         onClose={() => setTagModal(null)}
       />
 

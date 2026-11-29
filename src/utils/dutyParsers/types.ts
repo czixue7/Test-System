@@ -4,6 +4,13 @@
  */
 import { DutySchedule, DutyShift, DutyDrill, DutyRoleAssignment } from '../../types';
 
+/**
+ * 解析能力版本：解析器新增可产出字段时递增。
+ * 本地记录带上该版本后，自动更新才能判断「旧版本解析的结果需要重新下载补全」，
+ * 否则哈希一致时会被当作已是最新，新增字段（如周演练）永远补不上。
+ */
+export const DUTY_PARSER_VERSION = 2;
+
 // 解析预览统计
 export interface DutyParsePreview {
   totalPeople: number;

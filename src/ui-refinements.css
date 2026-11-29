@@ -38,11 +38,11 @@
   --day-muted-ink: #64748b;
   --day-selected-surface: #eaf0ff;
   --day-accent: #3b82f6;
-  --band-A: #f97316;
-  --band-B: #3b82f6;
-  --band-C: #a855f7;
-  --band-D: #10b981;
-  --band-other: #94a3b8;
+  --band-A: #c2410c;
+  --band-B: #2563eb;
+  --band-C: #7e22ce;
+  --band-D: #047857;
+  --band-other: #475569;
   padding: 0;
   border: 0;
   height: 48px;
@@ -69,10 +69,11 @@
 .duty-day.duty-day--future .duty-day-num { color: var(--day-ink); }
 .duty-day.duty-day--weekend .duty-day-num { color: #e25473; }
 .dark .duty-day.duty-day--future.duty-day--weekend .duty-day-num { color: #f9a8d4; }
-/* 整条色带只绘制一张硬切分色背景，上下边缘和圆角统一裁切；子项仅显示文字。 */
+/* 整条色带只绘制一张分色背景，班组交界处渐变过渡，上下边缘和圆角统一裁切；子项仅显示文字。 */
 .duty-day .duty-day-badges { position: absolute; inset: auto 0 0; gap: 0; width: 100%; height: 18px; min-height: 0; margin: 0; padding: 0; border: 0; border-radius: 0; align-self: stretch; grid-template-rows: minmax(0, 1fr); background-repeat: no-repeat; background-size: 100% 100%; }
 .duty-day .duty-day-badge { display: block; margin: 0; padding: 0; height: 18px; min-height: 0; border: 0; border-radius: 0; line-height: 18px; text-align: center; letter-spacing: 0; opacity: 1; background: none; color: #fff; }
-.duty-day.duty-day--past { --band-A: #ffedd5; --band-B: #dbeafe; --band-C: #f3e8ff; --band-D: #d1fae5; --band-other: #e2e8f0; }
+/* 过去日期保持淡色（刻意弱化），仅把紫/绿的色相拉开一点，保证仍能分辨。 */
+.duty-day.duty-day--past { --band-A: #fed7aa; --band-B: #bfdbfe; --band-C: #d8b4fe; --band-D: #86efac; --band-other: #dbe3ec; }
 .dark .duty-day.duty-day--past { --band-A: #824b25; --band-B: #335891; --band-C: #64418a; --band-D: #1d665d; --band-other: #405577; }
 .duty-day-badge[data-group="A"] { --tag-ink: #9a3412; }
 .duty-day-badge[data-group="B"] { --tag-ink: #1e40af; }
