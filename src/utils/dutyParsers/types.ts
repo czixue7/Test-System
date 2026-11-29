@@ -10,6 +10,7 @@ export interface DutyParsePreview {
   totalDays: number;
   totalShifts: number;
   totalDrills?: number;
+  totalWeekDrills?: number;
   dateRange: string;
   shiftDistribution: Record<string, number>;
 }

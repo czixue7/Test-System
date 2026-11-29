@@ -5,6 +5,7 @@ import React, { useEffect, useState } from 'react';
 import { normalizeQuestionsPerRound, QUESTIONS_PER_ROUND_MAX, QUESTIONS_PER_ROUND_MIN, DefaultHomePage, useSettingsStore } from '../store/settingsStore';
 import AIProfileSettings from '../components/AIProfileSettings';
 import DataSourceSettings from '../components/DataSourceSettings';
+import AccountPanel from '../components/AccountPanel';
 import { useToast } from '../hooks/useToast';
 import { GradingProvider } from '../types';
 import { initVConsole, destroyVConsole } from '../utils/vconsoleManager';
@@ -162,6 +163,8 @@ const Settings: React.FC = () => {
         </div>
 
         <DataSourceSettings />
+
+        <AccountPanel />
 
         {/* 练题设置：顺序练题与模拟考试共用 */}
         <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-md overflow-hidden">

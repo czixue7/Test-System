@@ -58,19 +58,18 @@ export function checkDutyStatus(
   source: 'system' | 'user',
   localDuties: DutySchedule[]
 ): DutyStatus {
-  const existingDuty = localDuties.find((d) => {
-    if (!d.sourceFilename && d.name === dutyName) return true;
-    if (filename.startsWith('service:') || filename.startsWith('repo:')) return d.sourceFilename === filename;
-    if (d.name === dutyName) return true;
-    if (d.sourceFilename === filename) return true;
-    return false;
-  });
+  // 同一份值班表可能由不同镜像主机提供，文件名里的主机前缀不同但仍是同一张表，
+  // 因此除文件名外还按名称匹配，避免面板判定「未下载」而重复新建一份。
+  const existingDuty = localDuties.find(
+    (d) => d.sourceFilename === filename || d.name === dutyName
+  );
 
   if (!existingDuty) {
     return { exists: false, hasUpdate: false, isBuiltIn: false };
   }
 
-  // 没有来源标记的旧数据需要先认领发布来源，按有更新处理
+  // 没有来源标记的本地记录是用户自己上传的表格，内容可能与云端发布版本不同，
+  // 无法用哈希比对，按「有更新」处理，由下载流程按实际内容核对。
   if (!existingDuty.sourceSha) {
     return { exists: true, hasUpdate: true, isBuiltIn: false };
   }
@@ -79,7 +78,8 @@ export function checkDutyStatus(
   // 不能用长度否定更新，否则旧 sha 永远对不上、点下载也不会刷新内容。
   // 只要值不同就按「需要刷新」处理，由下载流程拿到文件后按实际内容比对，
   // 内容一致时只更新 sha，不提示有更新。
-  const hasUpdate = existingDuty.sourceSha !== remoteSha;
+  // 本地表格被改动过（locallyEdited）同样算「有更新」，需要重新与发布版本对齐。
+  const hasUpdate = existingDuty.locallyEdited === true || existingDuty.sourceSha !== remoteSha;
 
   return {
     exists: true,

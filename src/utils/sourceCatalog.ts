@@ -223,8 +223,11 @@ export async function fetchConfiguredIndex(
             || (item.images !== undefined && (!Array.isArray(item.images) || item.images.some(image => !image || typeof image.filename !== "string" || typeof image.sha !== "string")))))
         )
           continue;
-        const group = sourceIdentity(source),
-          identity = `${group}:${key}:${item.filename}`;
+        const group = sourceIdentity(source);
+        // 内置服务与本地服务台常常返回同一批值班表（文件名、内容哈希都相同），只是主机不同，
+        // 属于同一份表格，按「资源分类 + 原始文件名」跨来源去重，避免下载面板出现重复条目。
+        // 题库仍按来源分组去重，不同来源的同名题库是不同版本，需要并列展示。
+        const identity = bank ? `${group}:${key}:${item.filename}` : `${key}:${item.filename}`;
         if (!bank && seen.has(identity)) continue;
         const filename =
           source.kind === "service"

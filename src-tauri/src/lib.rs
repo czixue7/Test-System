@@ -91,14 +91,16 @@ async fn fetch_remote_bytes(url: String, bearer_token: Option<String>) -> Result
 }
 
 #[tauri::command]
-async fn data_source_request(url: String, token: String, method: String, body: Option<String>) -> Result<serde_json::Value, String> {
+async fn data_source_request(url: String, token: String, method: String, body: Option<String>, account_token: Option<String>) -> Result<serde_json::Value, String> {
     use futures_util::StreamExt;
     let parsed = reqwest::Url::parse(&url).map_err(|e| e.to_string())?;
     if !["http", "https"].contains(&parsed.scheme()) || !parsed.username().is_empty() || parsed.password().is_some() { return Err("数据源地址无效".into()); }
-    if !["GET", "PUT"].contains(&method.as_str()) { return Err("数据源请求方法无效".into()); }
+    if !["GET", "PUT", "POST"].contains(&method.as_str()) { return Err("数据源请求方法无效".into()); }
     if body.as_ref().is_some_and(|s| s.len() > 16 * 1024 * 1024) { return Err("同步数据超过 16 MiB".into()); }
     let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(30)).redirect(reqwest::redirect::Policy::none()).build().map_err(|e|e.to_string())?;
-    let mut request = client.request(if method == "PUT" { reqwest::Method::PUT } else { reqwest::Method::GET }, parsed).bearer_auth(token);
+    let verb = match method.as_str() { "PUT" => reqwest::Method::PUT, "POST" => reqwest::Method::POST, _ => reqwest::Method::GET };
+    let mut request = client.request(verb, parsed).bearer_auth(token);
+    if let Some(account) = account_token { request = request.header("X-Account-Token", account); }
     if let Some(body) = body { request = request.header("Content-Type", "application/json").body(body); }
     let response = request.send().await.map_err(|e|e.to_string())?;
     let status = response.status().as_u16();

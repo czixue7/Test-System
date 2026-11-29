@@ -9,6 +9,8 @@ import OverlayScrollbars from "./OverlayScrollbars";
 import type { Config, Mount } from "./types";
 import RequestHistory, { type RecordRow } from "./RequestHistory";
 import MountTypeSelect from "./MountTypeSelect";
+import AccountAdmin from "./AccountAdmin";
+import DutyApprovals from "./DutyApprovals";
 
 type Bucket = {
   time: number;
@@ -46,6 +48,8 @@ const tabs = [
   ["novels", "小说目录", "02"],
   ["traffic", "流量与历史", "03"],
   ["config", "API 配置", "04"],
+  ["accounts", "账户", "05"],
+  ["approvals", "审核", "06"],
 ] as const;
 function Chart({
   bins,
@@ -295,7 +299,7 @@ function App() {
               onClick={() => setTab(key)}
             >
               <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
-                {key === "novels" ? <path d="M4 4h6a3 3 0 0 1 3 3v14a4 4 0 0 0-4-2H4V4Zm16 0h-4a3 3 0 0 0-3 3v14a4 4 0 0 1 4-2h3V4Z" /> : key === "folders" ? <path d="M3 7V5a1 1 0 0 1 1-1h6l2 3h8a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V7Z" /> : key === "config" ? <path d="M15 7a4 4 0 1 1 2 3.5L9 18H5v-4l6.5-6.5M16 6h.01" /> : <><path d="M3 3v18h18M6 15l4-5 4 3 6-8" /></>}
+                {key === "novels" ? <path d="M4 4h6a3 3 0 0 1 3 3v14a4 4 0 0 0-4-2H4V4Zm16 0h-4a3 3 0 0 0-3 3v14a4 4 0 0 1 4-2h3V4Z" /> : key === "folders" ? <path d="M3 7V5a1 1 0 0 1 1-1h6l2 3h8a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V7Z" /> : key === "config" ? <path d="M15 7a4 4 0 1 1 2 3.5L9 18H5v-4l6.5-6.5M16 6h.01" /> : key === "accounts" ? <><circle cx="12" cy="8" r="3.4" /><path d="M5 20a7 7 0 0 1 14 0" /></> : key === "approvals" ? <><path d="M4 6h10M4 12h10M4 18h6" /><path d="M15 16l2.5 2.5L22 13" /></> : <><path d="M3 3v18h18M6 15l4-5 4 3 6-8" /></>}
               </svg>
               {label}
             </button>
@@ -528,6 +532,8 @@ function App() {
           </div>
         )}
         <div hidden={tab !== "config"}><APIConfigEditor enabled={desktop} /></div>
+        <div hidden={tab !== "accounts"}>{desktop ? <AccountAdmin /> : <section className="panel"><h2>账户管理</h2><p className="hint">账户管理需在桌面端使用。</p></section>}</div>
+        <div hidden={tab !== "approvals"}>{desktop ? <DutyApprovals /> : <section className="panel"><h2>修改审核</h2><p className="hint">修改审核需在桌面端使用。</p></section>}</div>
         {tab === "traffic" && (
           <>
             <section className="panel trend-panel">

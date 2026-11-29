@@ -20,6 +20,8 @@ const { startSharedDutySync } = await import('../src/utils/sharedDutySync');
 const base = 'https://service.test/prefix';
 const token = 'shared-duty-test-token';
 useDataSourceStore.getState().configure(base, token, 'unused-private-space');
+// 提交共享标注需要登录账号，未登录时只提示不同步。
+useDataSourceStore.getState().setAccount({ token, username: '测试账号', role: 'member' });
 const filename = `service:${encodeURIComponent(base)}:duty/排班表.xlsx`;
 const store = useDutyScheduleStore.getState();
 const drill = (date: string, name: string): DutyDrill => ({ date, group: 'C', name });

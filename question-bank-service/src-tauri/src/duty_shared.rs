@@ -132,3 +132,49 @@ pub fn save(file: &Path, body: &[u8]) -> Result<(u16, Snapshot, bool), ApiError>
     write_json(file, &doc).map_err(|error| (500, error))?;
     Ok((200, doc.snapshot, true))
 }
+
+/// 仅校验并取出提交的标注，供审批入队复用（不写盘）。
+pub fn parse(body: &[u8]) -> Result<(String, BTreeMap<String, Value>), ApiError> {
+    if body.len() > 2 * 1024 * 1024 {
+        return Err((413, "单次共享修改超过 2 MiB".into()));
+    }
+    let batch: Batch = serde_json::from_slice(body).map_err(|_| (400, "共享标注格式无效".into()))?;
+    if !valid_id(&batch.id) || batch.changes.is_empty() || batch.changes.len() > 2000
+        || batch.changes.iter().any(|(key, change)| {
+            change.expected.as_deref().is_some_and(|id| !valid_id(id)) || !validate(key, &change.value)
+        })
+    {
+        return Err((400, "共享标注的日期、班组或内容无效".into()));
+    }
+    Ok((
+        batch.id,
+        batch.changes.into_iter().map(|(key, change)| (key, change.value)).collect(),
+    ))
+}
+
+/// 管理员批复后写入：不做 expected 校验（审批即覆盖），其余校验与容量限制沿用 save。
+/// 不能复用 save：save 把 expected=None 视为「该字段尚不存在」，审批已有标注会被判为冲突。
+pub fn apply(file: &Path, id: &str, accepted: &[(String, Value)]) -> Result<(u16, Snapshot, bool), ApiError> {
+    if accepted.is_empty() {
+        return read(file).map(|snapshot| (200, snapshot, false));
+    }
+    if !valid_id(id) || accepted.len() > 2000 || accepted.iter().any(|(key, value)| !validate(key, value)) {
+        return Err((400, "共享标注的日期、班组或内容无效".into()));
+    }
+    let mut doc = load(file)?;
+    for (key, value) in accepted {
+        doc.snapshot.entries.insert(key.clone(), Entry { version: id.to_owned(), value: value.clone() });
+    }
+    doc.snapshot.revision = doc.snapshot.revision.checked_add(1).ok_or((500, "共享版本超出范围".into()))?;
+    doc.recent.push(id.to_owned());
+    if doc.recent.len() > 256 {
+        doc.recent.remove(0);
+    }
+    if doc.snapshot.entries.len() > 20000
+        || serde_json::to_vec(&doc).map_err(|e| (500, e.to_string()))?.len() > 8 * 1024 * 1024
+    {
+        return Err((413, "共享副本超过容量限制".into()));
+    }
+    write_json(file, &doc).map_err(|error| (500, error))?;
+    Ok((200, doc.snapshot, true))
+}

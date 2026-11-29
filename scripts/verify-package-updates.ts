@@ -6,12 +6,18 @@ nav('Android arm64','Linux aarch64');
 const {useDataSourceStore:store}=await import('../src/store/dataSourceStore');
 const {configuredRelease,compareBuildNumbers}=await import('../src/utils/releaseSources');
 const {platformAsset}=await import('../src/utils/updateAssets');
-const {checkUpdate,downloadApk,CURRENT_VERSION_HASH}=await import('../src/utils/updater');
+const {checkUpdate,downloadApk,CURRENT_VERSION,CURRENT_VERSION_HASH}=await import('../src/utils/updater');
 const {useUpdaterStore}=await import('../src/store/updaterStore');
+// 版本号随正式版本递进，测试断言的版本同样按当前版本推算，避免每次升版都要改夹具。
+const nextPatch = (() => {
+  const [major, minor, patch] = CURRENT_VERSION.split('.').map(Number);
+  return `${major}.${minor}.${patch + 1}`;
+})();
+const currentTag = `v${CURRENT_VERSION}`;
 for(const source of store.getState().sources)store.getState().deleteSource(source.id);
 store.getState().saveSource({id:'packages',kind:'service',name:'软件包',url:'https://packages.test/prefix',token:'package-test-token-1234',enabled:true});
 let releases:any[]=[
-  {version:'0.4.5',versionHash:'2026102101',assets:[{name:'app_v0.4.5_build2026102101_arm64.apk',browser_download_url:'/files/p/app.apk'}]},
+  {version:nextPatch,versionHash:'2026102101',assets:[{name:`app_v${nextPatch}_build2026102101_arm64.apk`,browser_download_url:'/files/p/app.apk'}]},
   {version:'0.5.0',versionHash:'9',assets:[{name:'app_v0.5.0_build9_x64.exe',browser_download_url:'/files/p/app.exe'}]},
 ];
 globalThis.fetch=(async(url:any,init:any)=>{
@@ -20,7 +26,7 @@ globalThis.fetch=(async(url:any,init:any)=>{
   return Response.json(releases);
 }) as any;
 let result=await configuredRelease();
-assert.equal(result.latest_version,'0.4.5');assert.equal(result.version_hash,'2026102101');
+assert.equal(result.latest_version,nextPatch);assert.equal(result.version_hash,'2026102101');
 assert.equal(result.assets[0].browser_download_url,'https://packages.test/prefix/files/p/app.apk');
 assert.equal((await checkUpdate()).hasUpdate,true);
 nav('Windows NT 10.0; Win64; x64','Win32');
@@ -56,10 +62,10 @@ assert(compareBuildNumbers('9','10')<0);
 nav('Android arm64','Linux aarch64');
 store.getState().deleteSource('packages');
 store.getState().saveSource({id:'github-build',kind:'github',name:'GitHub',url:'https://github.com/test/repo',token:'',enabled:true});
-globalThis.fetch=(async()=>Response.json([{tag_name:'v0.4.5',body:'hash:261021',assets:[{name:'Answer_Test_v0.4.5_build261021_arm64.apk',browser_download_url:'https://example.test/app.apk'}]}])) as any;
+globalThis.fetch=(async()=>Response.json([{tag_name:currentTag,body:'hash:261021',assets:[{name:`Answer_Test_${currentTag}_build261021_arm64.apk`,browser_download_url:'https://example.test/app.apk'}]}])) as any;
 assert.equal((await configuredRelease()).version_hash,'261021');
 assert.equal((await checkUpdate()).hasUpdate,false);
-globalThis.fetch=(async()=>Response.json([{tag_name:'v0.4.5',body:'hash:20261121',assets:[{name:'app_arm64.apk',browser_download_url:'https://example.test/old.apk'}]}])) as any;
+globalThis.fetch=(async()=>Response.json([{tag_name:currentTag,body:'hash:20261121',assets:[{name:'app_arm64.apk',browser_download_url:'https://example.test/old.apk'}]}])) as any;
 assert.equal((await checkUpdate()).hasUpdate,false,'更早日期的构建不能当作更新的安装包');
 const buildDate = CURRENT_VERSION_HASH.slice(0, 8);
 const nextDate = new Date(Date.UTC(Number(buildDate.slice(0, 4)), Number(buildDate.slice(4, 6)) - 1, Number(buildDate.slice(6, 8)) + 1));
@@ -68,7 +74,7 @@ const buildLetter = CURRENT_VERSION_HASH.at(-1)!;
 const nextBuild = buildLetter === 'Z' ? tomorrowBuild : buildDate + String.fromCharCode(buildLetter.charCodeAt(0) + 1);
 const serveBuild = (build: string) => {
   globalThis.fetch = async () => Response.json([{
-    tag_name: 'v0.4.5', body: `hash:${build}`,
+    tag_name: currentTag, body: `hash:${build}`,
     assets: [{ name: `app_build${build}_arm64.apk`, browser_download_url: 'https://example.test/build.apk' }],
   }]);
 };

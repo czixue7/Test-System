@@ -1,5 +1,5 @@
 import type {
-  DutyAnnotation, DutyDrill, DutyRoleAssignment, DutySchedule, DutyShift, SharedDutyBatch, SharedDutyState,
+  DutyAnnotation, DutyDrill, DutyRoleAssignment, DutySchedule, DutyShift, SharedDutyBatch, SharedDutySnapshot, SharedDutyState,
 } from '../types';
 import { canonicalJson } from './dataSyncMerge';
 
@@ -85,6 +85,56 @@ function batchFor(changes: Map<string, DutyAnnotation>, state: SharedDutyState):
       key, { value, expected: current.get(key)?.version ?? null },
     ])),
   };
+}
+
+/**
+ * 把一批修改拆成多批，保证单次提交不超服务台容量。
+ * id 沿用「原 id + 序号」：服务台用 id 做重复提交去重，
+ * 拆出的每批都必须稳定可复现，重试时才能命中同一条记录。
+ */
+export function splitBatches(batch: SharedDutyBatch, size: number): SharedDutyBatch[] {
+  const entries = Object.entries(batch.changes);
+  if (entries.length <= size) return [batch];
+  const batches: SharedDutyBatch[] = [];
+  for (let index = 0; index < entries.length; index += size) {
+    batches.push({
+      id: `${batch.id}-${index / size + 1}`,
+      changes: Object.fromEntries(entries.slice(index, index + size)),
+    });
+  }
+  return batches;
+}
+
+/**
+ * 首次绑定发布表时，把本地表格与发布版本的差异整理成待提交修改。
+ * 这里没有「上次发布基准」，三类内容都要比对；否则本地在绑定前做的改动
+ * 既不会出现在待提交队列，也会在下次自动更新时被发布版本直接覆盖。
+ * 班次每次都重新生成 id，比对时先去掉 id，避免仅 id 不同就判为改动。
+ */
+export function diffAgainstPublished(
+  local: Pick<DutySchedule, 'drills' | 'roles' | 'shifts'>,
+  published: Pick<DutySchedule, 'drills' | 'roles' | 'shifts'>,
+  snapshot?: SharedDutySnapshot,
+): SharedDutyState {
+  const changes = new Map<string, DutyAnnotation>();
+  differences(groupItems(published.drills ?? [], drillKey), groupItems(local.drills ?? [], drillKey), changes);
+  differences(
+    new Map((published.roles ?? []).map(item => [roleKey(item), item])),
+    new Map((local.roles ?? []).map(item => [roleKey(item), item])), changes,
+  );
+  const stripIds = (rows: DutyShift[]) =>
+    groupItems(rows.map(({ id: _id, ...rest }) => rest as DutyShift), shiftKey);
+  const before = stripIds(published.shifts ?? []);
+  const after = stripIds(local.shifts ?? []);
+  const values = groupItems(local.shifts ?? [], shiftKey);
+  for (const key of new Set([...before.keys(), ...after.keys()])) {
+    // 比较时两边都去掉 id（解析时会重新生成），保存的修改值仍保留本地行的完整内容。
+    if (canonicalJson(before.get(key)) !== canonicalJson(after.get(key))) {
+      changes.set(key, values.get(key) ?? []);
+    }
+  }
+  const batch = batchFor(changes, { snapshot, pending: [] });
+  return { snapshot, pending: batch ? splitBatches(batch, 200) : [] };
 }
 
 export function initialSharedAnnotations(duty: DutySchedule): SharedDutyState {

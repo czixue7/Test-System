@@ -141,7 +141,9 @@
 
 /* 岗位人员和休息人员共用一个流式行；只在空间不足时整块换行。 */
 .duty-people { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
-.duty-person-chip { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 4px; padding: 4px 6px; border: 1px solid #e2e8f0; border-radius: 6px; color: #334155; background: #fff; font-size: 12px; line-height: 18px; white-space: nowrap; max-width: 100%; }
+/* 一个人员有多个标签时，卡片底色按 2:1:1 分段（首标签占一半），用颜色块暗示还有别的标签 */
+.duty-person-chip { --chip-leader: #eef2ff; --chip-patrol: #faf5ff; --chip-report: #f0fdfa; --chip-rest: #eef1f5; --chip-cross: #fffbeb; --chip-swap: #fffbeb; display: inline-flex; flex: 0 0 auto; align-items: center; gap: 4px; padding: 4px 6px; border: 1px solid #e2e8f0; border-radius: 6px; color: #334155; background: #fff; font-size: 12px; line-height: 18px; white-space: nowrap; max-width: 100%; }
+.dark .duty-person-chip { --chip-leader: #28518a; --chip-patrol: #443967; --chip-report: #1f4a4a; --chip-rest: #21314e; --chip-cross: #53432d; --chip-swap: #53432d; }
 .duty-person-role { font-size: 11px; color: inherit; }
 .duty-person-chip--leader { color: #4338ca; border-color: #c7d2fe; background: #eef2ff; }
 .duty-person-chip--post { color: #7e22ce; border-color: #e9d5ff; background: #faf5ff; white-space: normal; overflow-wrap: anywhere; }

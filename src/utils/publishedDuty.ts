@@ -1,5 +1,5 @@
 import type { DutyIndexItem, DutySchedule, JsonDutyScheduleData } from '../types';
-import { buildShifts } from '../store/dutyScheduleStore';
+import { parseJsonDutyData } from './dutyParsers/jsonTableParser';
 import { parseDutyExcelFile } from './dutyParsers';
 import { contentHash } from './questionBankSync';
 import { fetchRemoteBytes, rawUrlCandidates } from './remoteRepo';
@@ -24,8 +24,7 @@ export async function downloadPublishedDuty(
   let data: JsonDutyScheduleData;
   try { data = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)); }
   catch { throw new Error('值班表 JSON 格式无效'); }
-  if (!data || !Array.isArray(data.shifts) || !data.shifts.every(s => s && typeof s.date === 'string'))
-    throw new Error('值班表格式无效，缺少有效班次');
-  return { name: data.name || item.name, description: data.description,
-    shifts: buildShifts(data), drills: data.drills, roles: data.roles };
+  // 与本地 JSON 导入共用同一解析器，避免在线版丢掉演练、岗位划分与全年推算
+  const { schedule } = parseJsonDutyData(data, item.name || filename);
+  return { ...schedule, name: item.name || schedule.name };
 }

@@ -74,13 +74,13 @@ export function calculateVersionHash(version: string, buildInfo?: string): strin
   return Math.abs(hash).toString(16).substring(0, 8);
 }
 
-export const CURRENT_VERSION = '0.4.5';
+export const CURRENT_VERSION = '0.4.6';
 
 /**
  * 当前版本哈希（每次构建时更新）
  * 用于区分同一版本的不同构建
  */
-export const CURRENT_VERSION_HASH = '20261125B'; // 北京时间 YYYYMMDD + 字母后缀，同日首次构建为 A，之后 B-Z 递增
+export const CURRENT_VERSION_HASH = '20261129A'; // 北京时间 YYYYMMDD + 字母后缀，同日首次构建为 A，之后 B-Z 递增
 
 /**
  * 检查当前系统架构

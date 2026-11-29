@@ -9,18 +9,25 @@ import {
 export type { DataSourceEntry, DataSourceKind } from "../utils/sourceConfig";
 export type SyncKind = "banks" | "knowledge" | "summaries" | "chat" | "duty" | "config";
 export type SyncFlags = Record<SyncKind, boolean>;
+export type SourceAccount = {
+  token: string;
+  username: string;
+  role: "admin" | "member";
+};
 interface DataSourceState {
   sources: DataSourceEntry[];
   syncSourceId: string | null;
   url: string;
   token: string;
   space: string;
+  account: SourceAccount | null;
   sync: SyncFlags;
   lastSync: string;
   lastError: string;
   syncing: boolean;
   updatesEnabled: boolean;
   setUpdatesEnabled: (enabled: boolean) => void;
+  setAccount: (account: SourceAccount | null) => void;
   saveSource: (entry: DataSourceEntry) => void;
   deleteSource: (id: string) => void;
   setSourceEnabled: (id: string, enabled: boolean) => void;
@@ -48,12 +55,14 @@ export const useDataSourceStore = create<DataSourceState>()(
       url: "",
       token: "",
       space: crypto.randomUUID(),
+      account: null,
       sync: { banks: false, knowledge: false, summaries: false, chat: false, duty: false, config: false },
       lastSync: "",
       lastError: "",
       syncing: false,
       updatesEnabled: true,
       setUpdatesEnabled: (updatesEnabled) => set({ updatesEnabled }),
+      setAccount: (account) => set({ account }),
       saveSource: (entry) => {
         const clean = validateSource(entry);
         set((state) => {
@@ -143,6 +152,7 @@ export const useDataSourceStore = create<DataSourceState>()(
         sources: state.sources,
         syncSourceId: state.syncSourceId,
         space: state.space,
+        account: state.account ?? null,
         sync: state.sync,
         lastSync: state.lastSync,
         updatesEnabled: state.updatesEnabled,
@@ -183,6 +193,7 @@ export const useDataSourceStore = create<DataSourceState>()(
           updatesEnabled: typeof state.updatesEnabled === "boolean" ? state.updatesEnabled : true,
           sources,
           ...selected(sources, id),
+          account: state.account && typeof state.account.token === "string" ? state.account : null,
           sync: { ...current.sync, ...state.sync },
         };
       },

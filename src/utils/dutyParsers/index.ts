@@ -8,13 +8,14 @@
  *   - matrixTableParser.ts 矩阵排班表解析
  *   - roleTableParser.ts   岗位（角色）排班表解析
  *   - drillTableParser.ts  演练抽检计划表解析
- *   - jsonTableParser.ts   JSON 值班表解析（与表格解析完全独立）
+ *   - jsonTableParser.ts   JSON 值班表解析（本地导入与在线下载共用，产物与表格一致）
  */
 export { parseDutyExcelFile, findSheetParser, sheetParsers } from './workbookParser';
-export { parseJsonDutyText } from './jsonTableParser';
+export { parseJsonDutyText, parseJsonDutyData, normalizeDutyDate } from './jsonTableParser';
 export { matrixTableParser } from './matrixTableParser';
 export { roleTableParser } from './roleTableParser';
 export { drillTableParser, parseDrillSheet, isDrillSheet } from './drillTableParser';
+export { isWeekDrillSheet, parseWeekDrillSheet } from './weekDrillParser';
 export { isRestShiftText, mapShiftTextToType, extractYearMonth } from './shared';
 export type {
   DutyParseResult,

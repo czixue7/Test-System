@@ -63,7 +63,7 @@ async function main() {
     };
   }
 
-  // 示例数据（与 buildShifts 兼容：shiftType 支持英文与中文）
+  // 示例数据（与 JSON 导入一致：shiftType 支持英文与中文）
   const samples: Array<{
     date: string;
     shiftType: string;

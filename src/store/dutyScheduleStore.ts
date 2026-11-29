@@ -1,36 +1,11 @@
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
-import { DutySchedule, DutyShift, DutyShiftType, JsonDutyScheduleData, SharedDutySnapshot, SharedDutyState } from '../types';
+import { DutySchedule, SharedDutySnapshot, SharedDutyState } from '../types';
 import { getStoreValue, setStoreValue } from '../utils/tauriStore';
-import { initialSharedAnnotations, queueSharedAnnotations, sharedDutyReference } from '../utils/sharedDutyAnnotations';
+import { diffAgainstPublished, initialSharedAnnotations, queueSharedAnnotations, sharedDutyReference } from '../utils/sharedDutyAnnotations';
 
 function generateId(): string {
   return Date.now().toString(36) + Math.random().toString(36).substr(2);
-}
-
-// 将字符串班次类型规范化为 DutyShiftType
-export function normalizeShiftType(raw?: string): DutyShiftType {
-  if (!raw) return 'allday';
-  const s = raw.toLowerCase().trim();
-  if (s === 'morning' || s === '早班' || s === '早') return 'morning';
-  if (s === 'noon' || s === '中班' || s === '中') return 'noon';
-  if (s === 'night' || s === '晚班' || s === '晚' || s === '夜班' || s === '夜') return 'night';
-  return 'allday';
-}
-
-// 把原始 JSON 数据转换成带 id 的 DutyShift 数组
-export function buildShifts(raw: JsonDutyScheduleData): DutyShift[] {
-  return (raw.shifts || []).map((s) => ({
-    id: generateId(),
-    date: s.date,
-    shiftType: normalizeShiftType(s.shiftType),
-    startTime: s.startTime,
-    endTime: s.endTime,
-    tasks: Array.isArray(s.tasks) ? s.tasks : (s.tasks ? [String(s.tasks)] : []),
-    personInCharge: s.personInCharge,
-    notes: s.notes,
-    group: s.group
-  }));
 }
 
 interface DutyScheduleState {
@@ -44,6 +19,17 @@ interface DutyScheduleState {
     filename: string
   ) => string;
   updateDuty: (id: string, updates: Partial<DutySchedule>, basis?: DutySchedule) => void;
+  /** 把未绑定来源的本地值班表绑定到云端同名发布表，并把两边差异作为待提交修改 */
+  bindDutyToSource: (
+    id: string,
+    patch: Pick<DutySchedule, 'sourceFilename' | 'sourceType' | 'sourceSha' | 'sourceDrills' | 'sourceRoles'>,
+    published: Pick<DutySchedule, 'drills' | 'roles' | 'shifts'>,
+    snapshot?: SharedDutySnapshot
+  ) => void;
+  /** 标记某批修改已提交管理员审核，后续轮询不再重发 */
+  markSharedDutyApproval: (id: string, batchId: string, approvalId: string) => void;
+  /** 用最新待审列表清理已批复的批次：批复后不再出现在队列里的批次从待提交中移除 */
+  syncSharedDutyApprovals: (id: string, activeIds: string[]) => void;
   receiveSharedDuty: (id: string, filename: string, snapshot: SharedDutySnapshot, batch?: { id: string; conflict: boolean }) => void;
   setSharedDutyError: (id: string, filename: string, error: string) => void;
   resolveSharedDutyConflict: (id: string, keepLocal: boolean) => void;
@@ -146,13 +132,63 @@ export const useDutyScheduleStore = create<DutyScheduleState>()(
         });
       },
 
+      bindDutyToSource: (id, patch, published, snapshot) => {
+        set((state) => {
+          const newDuties = state.duties.map((d) => {
+            if (d.id !== id) return d;
+            // 基准换成发布版本；本地表格（绑定前的数据）与发布版不一致的行全部转为待提交修改。
+            const shared = diffAgainstPublished(
+              { drills: d.drills ?? d.sourceDrills ?? [], roles: d.roles ?? d.sourceRoles ?? [], shifts: d.shifts },
+              published,
+              snapshot,
+            );
+            return {
+              ...d,
+              ...patch,
+              sharedAnnotations: shared,
+              locallyEdited: shared.pending.length > 0,
+              updatedAt: new Date().toISOString(),
+            };
+          });
+          saveDuties(newDuties);
+          return { duties: newDuties };
+        });
+      },
+
+      markSharedDutyApproval: (id, batchId, approvalId) => {
+        const duty = get().getDuty(id);
+        if (!duty?.sourceFilename) return;
+        updateShared(id, duty.sourceFilename, (_d, shared) => {
+          if (!shared) return shared;
+          const pending = shared.pending.map((batch) =>
+            batch.id === batchId ? { ...batch, submitted: approvalId } : batch,
+          );
+          return { ...shared, pending, error: undefined };
+        });
+      },
+
+      syncSharedDutyApprovals: (id, activeIds) => {
+        const duty = get().getDuty(id);
+        if (!duty?.sourceFilename) return;
+        updateShared(id, duty.sourceFilename, (_d, shared) => {
+          if (!shared) return shared;
+          // 已提交的批次一旦不在待审列表里，说明管理员已批复，本地不再保留。
+          const pending = shared.pending.filter((batch) => !batch.submitted || activeIds.includes(batch.submitted));
+          if (pending.length === shared.pending.length) return shared;
+          return { ...shared, pending };
+        });
+      },
+
       receiveSharedDuty: (id, filename, snapshot, batch) => {
         updateShared(id, filename, (d, current) => {
           const shared = current ?? initialSharedAnnotations(d);
           const nextSnapshot = !shared.snapshot || snapshot.revision > shared.snapshot.revision ? snapshot : shared.snapshot;
-          const finished = batch && shared.pending[0]?.id === batch.id;
-          const pending = finished && !batch.conflict ? shared.pending.slice(1) : shared.pending;
-          const conflict = finished ? batch.conflict : shared.conflict;
+          // 按批次 id 移除，而不是假定提交的一定是第一项：前面可能已有提交待审的批次。
+          const finished = batch ? shared.pending.find((item) => item.id === batch.id) : undefined;
+          const pending = finished && !batch!.conflict
+            ? shared.pending.filter((item) => item.id !== batch!.id)
+            : shared.pending;
+          const conflict = finished ? batch!.conflict : shared.conflict;
           if (current && nextSnapshot === shared.snapshot && pending === shared.pending && conflict === shared.conflict && !shared.error) return current;
           return { snapshot: nextSnapshot, pending, conflict };
         });
@@ -170,12 +206,16 @@ export const useDutyScheduleStore = create<DutyScheduleState>()(
         const duty = get().getDuty(id);
         if (!duty?.sourceFilename) return;
         updateShared(id, duty.sourceFilename, (_d, shared) => {
-          if (!shared?.conflict || !shared.snapshot || !shared.pending[0]) return shared;
-          const [first, ...remaining] = shared.pending;
+          if (!shared?.conflict || !shared.snapshot) return shared;
+          const index = shared.pending.findIndex((item) => !item.submitted);
+          if (index < 0) return shared;
+          const first = shared.pending[index];
           const expected = (key: string) => shared.snapshot!.entries[key]?.version ?? null;
-          const pending = keepLocal ? [{ ...first, changes: Object.fromEntries(
-            Object.entries(first.changes).map(([key, change]) => [key, { ...change, expected: expected(key) }]),
-          ) }, ...remaining] : remaining;
+          const pending = keepLocal
+            ? shared.pending.map((item, i) => i === index ? { ...first, changes: Object.fromEntries(
+                Object.entries(first.changes).map(([key, change]) => [key, { ...change, expected: expected(key) }]),
+              ) } : item)
+            : shared.pending.filter((_, i) => i !== index);
           return { ...shared, pending, conflict: false, error: undefined };
         });
       },

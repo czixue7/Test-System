@@ -168,7 +168,8 @@ assert.equal(
 assert.equal(new Set(banks.userBanks.map((b) => b.filename)).size, 4);
 assert.equal(banks.userBanks[0].sourceId, "builtin-service");
 const duties = await fetchConfiguredIndex("duty");
-assert.equal(duties.userDuties.length, 5);
+// 值班表按「资源分类 + 原始文件名」跨来源去重：内置服务与各镜像返回同一份表格时只保留一条。
+assert.equal(duties.userDuties.length, 1, "Same duty file from multiple mirrors must be deduplicated");
 assert.equal(
   sourceTokenFor("https://service.test/two/images/1.png"),
   "second-token-123456789",

@@ -1,6 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod endpoint;
+mod accounts;
 mod api_config;
+mod duty_approvals;
 mod duty_shared;
 mod bank_sync;
 mod model;
@@ -129,9 +131,49 @@ async fn test_endpoint(
 ) -> Result<endpoint::TestResult, String> {
     endpoint::probe(&url, port, &token).await
 }
+/// 服务台自身的内部请求通道：复用当前服务端口与访问密钥，供账户/审核面板调用。
 #[tauri::command]
-async fn choose_path(app: tauri::AppHandle, directory: bool) -> Result<Option<String>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+async fn desk_request(
+    method: String,
+    path: String,
+    account_token: Option<String>,
+    body: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<Value, String> {
+    if !["GET", "POST"].contains(&method.as_str()) {
+        return Err("请求方法无效".into());
+    }
+    let (port, token) = {
+        let rt = state.runtime.lock().await;
+        (rt.config.port, rt.config.access_token.clone())
+    };
+    if !path.starts_with("api/v1/") || path.contains("..") {
+        return Err("接口路径无效".into());
+    }
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(30))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|e| e.to_string())?;
+    let mut request = client
+        .request(
+            if method == "POST" { reqwest::Method::POST } else { reqwest::Method::GET },
+            format!("http://127.0.0.1:{port}/{path}"),
+        )
+        .bearer_auth(token);
+    if let Some(account) = account_token {
+        request = request.header("X-Account-Token", account);
+    }
+    if let Some(body) = body {
+        request = request.header("Content-Type", "application/json").body(body);
+    }
+    let response = request.send().await.map_err(|e| e.to_string())?;
+    let status = response.status().as_u16();
+    let text = response.text().await.map_err(|e| e.to_string())?;
+    Ok(json!({ "status": status, "body": text }))
+}
+#[tauri::command]
+async fn choose_path(app: tauri::AppHandle, directory: bool) -> Result<Option<String>, String> {    tauri::async_runtime::spawn_blocking(move || {
         let dialog = app.dialog().file();
         let path = if directory {
             dialog.blocking_pick_folder()
@@ -198,6 +240,7 @@ fn main() {
             if endpoint::migrate_legacy_endpoint(&mut config).map_err(std::io::Error::other)? {
                 write_json(&file, &config).map_err(std::io::Error::other)?;
             }
+            accounts::ensure(&dir).map_err(|e| std::io::Error::other(e.1))?;
             app.manage(AppState {
                 dir,
                 runtime: tokio::sync::Mutex::new(Runtime {
@@ -225,7 +268,8 @@ fn main() {
             inspect_mounts,
             get_sync_overview,
             save_public_endpoint,
-            test_endpoint
+            test_endpoint,
+            desk_request
         ])
         .build(tauri::generate_context!())
         .expect("题库服务台启动失败");

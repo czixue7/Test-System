@@ -76,16 +76,18 @@ export function sourceRequestError(error: unknown, method = "GET"): string {
 export async function sourceRequest<T>(
   path: string,
   options: {
-    method?: "GET" | "PUT";
+    method?: "GET" | "PUT" | "POST";
     data?: unknown;
     base?: string;
     token?: string;
+    account?: string;
     raw?: boolean;
   } = {},
 ): Promise<{ status: number; data: T }> {
   const state = useDataSourceStore.getState();
   const url = sourceUrl(path, options.base ?? state.url);
   const token = options.token ?? state.token;
+  const account = options.account ?? state.account?.token;
   const method = options.method ?? "GET";
   const body =
     options.data === undefined ? undefined : JSON.stringify(options.data);
@@ -98,7 +100,7 @@ export async function sourceRequest<T>(
       if (isTauri()) {
         const result = await invoke<{ status: number; body: string }>(
           "data_source_request",
-          { url, token, method, body },
+          { url, token, method, body, accountToken: account ?? null },
         );
         status = result.status;
         text = result.body;
@@ -107,6 +109,7 @@ export async function sourceRequest<T>(
           method,
           headers: {
             Authorization: `Bearer ${token}`,
+            ...(account ? { "X-Account-Token": account } : {}),
             ...(body ? { "Content-Type": "application/json" } : {}),
           },
           body,
@@ -137,8 +140,8 @@ export async function sourceRequest<T>(
   }
   if (status !== 409 && (status < 200 || status >= 300)) {
     const messages: Record<number, string> = {
-      401: "访问密钥无效，请检查电脑服务的访问密钥",
-      403: "没有访问权限，请检查电脑服务的访问密钥",
+      401: account ? "登录已失效，请重新登录账号" : "访问密钥无效，请检查电脑服务的访问密钥",
+      403: account ? "账号等待管理员开通或没有该操作权限" : "没有访问权限，请检查电脑服务的访问密钥",
       404: "电脑服务接口不存在，请检查服务地址和服务台版本",
       413: "同步内容过大，请减少单次同步的数据量",
       502: "电脑服务暂时不可用，请检查服务和转发连接后重试",

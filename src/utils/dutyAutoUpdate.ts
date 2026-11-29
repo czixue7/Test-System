@@ -1,14 +1,15 @@
-import type { DutyDrill, DutyRoleAssignment, DutySchedule } from '../types';
+import type { DutyDrill, DutyRoleAssignment, DutySchedule, SharedDutySnapshot } from '../types';
 import { useDutyScheduleStore } from '../store/dutyScheduleStore';
 import { useDataSourceStore } from '../store/dataSourceStore';
 import { useToastStore } from '../components/Toast';
+import { sourceRequest } from './dataSourceRequest';
 import { fetchDutyIndex, findPublishedDuty } from './dutyScheduleIndex';
 import { downloadPublishedDuty } from './publishedDuty';
 import { canonicalJson } from './dataSyncMerge';
-import { dutyWithSharedAnnotations, preserveSharedAnnotations } from './sharedDutyAnnotations';
+import { dutyWithSharedAnnotations, preserveSharedAnnotations, sharedDutyReference } from './sharedDutyAnnotations';
 
 type PublishedDuty = Omit<DutySchedule, 'id' | 'createdAt' | 'updatedAt'>;
-type DutyContent = Pick<DutySchedule, 'name' | 'description' | 'shifts' | 'drills' | 'roles'>;
+type DutyContent = Pick<DutySchedule, 'name' | 'description' | 'shifts' | 'drills' | 'roles' | 'weekDrills'>;
 
 const drillKey = (item: DutyDrill) => `${item.date}|${item.group}`;
 const roleKey = (item: DutyRoleAssignment) => `${item.date}|${item.group}|${item.shiftType || ''}`;
@@ -78,6 +79,7 @@ export function sameDutyContent(
     name: value.name,
     shifts: value.shifts.map(({ id: _id, ...shift }) => shift),
     drills: value.drills ?? [],
+    weekDrills: value.weekDrills ?? [],
     roles: value.roles ?? [],
   });
   return snapshot(local) === snapshot(next);
@@ -96,6 +98,7 @@ export function mergePublishedDuty(local: DutySchedule, published: PublishedDuty
     description: published.description,
     shifts: published.shifts,
     drills: drills?.length ? drills : undefined,
+    weekDrills: published.weekDrills?.length ? published.weekDrills : undefined,
     roles: roles?.length ? roles : undefined
   };
 }
@@ -137,22 +140,94 @@ function hasServiceSource(): boolean {
 export function startDutyLiveSync(intervalMs = 60000): () => void {
   if (typeof window === 'undefined' || typeof document === 'undefined') return () => {};
   let stopped = false;
-  const tick = () => {
+  const tick = async () => {
     if (stopped || document.visibilityState !== 'visible' || !hasServiceSource()) return;
-    void autoUpdateDuties({ quick: true });
+    // 先认领未绑定的本地值班表，自动更新才能覆盖到它们。
+    await bindUnlinkedDuties();
+    if (!stopped) await autoUpdateDuties({ quick: true });
   };
   const onVisible = () => {
-    if (document.visibilityState === 'visible') tick();
+    if (document.visibilityState === 'visible') void tick();
   };
-  const timer = window.setInterval(tick, intervalMs);
+  const timer = window.setInterval(() => void tick(), intervalMs);
   document.addEventListener('visibilitychange', onVisible);
   window.addEventListener('focus', onVisible);
+  void tick();
   return () => {
     stopped = true;
     window.clearInterval(timer);
     document.removeEventListener('visibilitychange', onVisible);
     window.removeEventListener('focus', onVisible);
   };
+}
+
+/** 已经尝试过认领的表不再重复下载，避免同名表被反复拉取。 */
+const bindAttempted = new Set<string>();
+
+/**
+ * 把没有来源标记的本地值班表接到云端同名发布表。
+ * 之前手动上传的表格不会随发布版本更新，也没有共享标注，改动无法同步给他人；
+ * 认领后本地内容与发布版本的差异会转为待提交修改，管理员批复后其他人才能看到。
+ */
+export async function bindUnlinkedDuties(): Promise<number> {
+  const pending = useDutyScheduleStore
+    .getState()
+    .duties.filter((duty) => !duty.sourceFilename && !bindAttempted.has(duty.id));
+  if (!pending.length || !hasServiceSource()) return 0;
+  const index = await fetchDutyIndex({ serviceOnly: true });
+  if (!index) return 0;
+  const items = [
+    ...index.systemDuties.map((item) => ({ item, source: 'system' as const })),
+    ...index.userDuties.map((item) => ({ item, source: 'user' as const })),
+  ];
+  let bound = 0;
+  for (const duty of pending) {
+    bindAttempted.add(duty.id);
+    const matches = items.filter((entry) => entry.item.name === duty.name);
+    // 同名发布表不唯一时无法确定对应关系，保持原样，避免绑定到错误的表。
+    if (matches.length !== 1) continue;
+    const { item, source } = matches[0];
+    try {
+      const published = await downloadPublishedDuty(item);
+      const latest = useDutyScheduleStore.getState().getDuty(duty.id);
+      if (!latest || latest.sourceFilename) continue;
+      useDutyScheduleStore.getState().bindDutyToSource(
+        latest.id,
+        {
+          sourceFilename: item.filename,
+          sourceType: source,
+          sourceSha: item.sha,
+          sourceDrills: published.drills,
+          sourceRoles: published.roles,
+        },
+        published,
+        await sharedSnapshot(item.filename),
+      );
+      bound++;
+    } catch (error) {
+      console.warn(`[DutyAutoUpdate]「${duty.name}」绑定发布表失败:`, error);
+    }
+  }
+  return bound;
+}
+
+/** 已绑定的表在认领时读取一次共享快照，差异的 expected 才能对上已有标注。 */
+async function sharedSnapshot(filename: string) {
+  const target = sharedDutyReference(filename);
+  if (!target) return undefined;
+  const source = useDataSourceStore
+    .getState()
+    .sources.find((item) => item.enabled && item.kind === 'service' && item.url === target.base);
+  if (!source) return undefined;
+  try {
+    const { status, data } = await sourceRequest<SharedDutySnapshot>(
+      `api/v1/duty-shared/sheet/${target.resource}`,
+      { base: target.base, token: source.token },
+    );
+    return status === 200 ? data : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 async function run(options: DutyAutoUpdateOptions): Promise<DutyAutoUpdateResult> {

@@ -10,9 +10,10 @@
  *   - 「规律提取」等说明表不匹配任何解析器，自动跳过。
  */
 import * as XLSX from 'xlsx';
-import { DutyDrill, DutyRoleAssignment, DutyShift } from '../../types';
+import { DutyDrill, DutyRoleAssignment, DutyShift, DutyWeekDrill } from '../../types';
 import { DutyParseResult, DutySheetParser, SheetParseContext } from './types';
 import { drillTableParser, parseDrillSheet } from './drillTableParser';
+import { isWeekDrillSheet, parseWeekDrillSheet } from './weekDrillParser';
 import { roleTableParser } from './roleTableParser';
 import { matrixTableParser } from './matrixTableParser';
 import { continueDutyRoles, fillFullYear } from '../dutyForecast';
@@ -38,6 +39,7 @@ export async function parseDutyExcelFile(file: File): Promise<DutyParseResult> {
 
   const allShifts: DutyShift[] = [];
   const allDrills: DutyDrill[] = [];
+  const yearDrills: DutyWeekDrill[] = [];
   const allRoles: DutyRoleAssignment[] = [];
   const personSet = new Set<string>();
   const shiftCountByType: Record<string, number> = {};
@@ -51,6 +53,8 @@ export async function parseDutyExcelFile(file: File): Promise<DutyParseResult> {
 
   // 演练表候选：多张时取最后一张（通常为最新版本，避免历史版本重复合并）
   const drillCandidates: Array<{ sheetName: string; rows: any[][] }> = [];
+  // 年度计划表候选（以周为列，每周 1-2 项，不区分班组）
+  const weekDrillCandidates: Array<{ sheetName: string; rows: any[][] }> = [];
 
   // 遍历所有工作表
   for (const sheetName of wb.SheetNames) {
@@ -60,6 +64,13 @@ export async function parseDutyExcelFile(file: File): Promise<DutyParseResult> {
     if (!rows.length) continue;
 
     const ctx: SheetParseContext = { rows, sheetName, defaultYear, defaultMonth };
+
+    // 年度计划表（以周 W1..W53 为列）：先于其他解析器识别，交给周演练解析
+    if (isWeekDrillSheet(rows)) {
+      weekDrillCandidates.push({ sheetName, rows });
+      continue;
+    }
+
     const parser = findSheetParser(ctx);
     if (!parser) continue; // 非排班/岗位/演练表（如「规律提取」），跳过
 
@@ -91,16 +102,36 @@ export async function parseDutyExcelFile(file: File): Promise<DutyParseResult> {
     for (const p of out.people) personSet.add(p);
   }
 
-  // 解析演练计划 sheet（取最后一张被识别为演练表的 sheet）
+  // 解析演练计划 sheet：多张表头相似时取解析出演练条数最多的一张，
+  // 条数相同再取靠后的（通常为最新版本），避免「周演练 / 日期明细」等派生表覆盖主表。
   if (drillCandidates.length > 0) {
-    const last = drillCandidates[drillCandidates.length - 1];
     // 年份与排班保持一致（排班按首条班次日期推算），避免排班年份 ≠ 当前年份时
     // 演练日期推算到当前年份，导致「日期匹配不上 → 演练不显示」
     const drillYear = Number(allShifts[0]?.date?.slice(0, 4)) || defaultYear;
-    const drills = parseDrillSheet(last.rows, drillYear);
-    if (drills.length > 0) {
-      allDrills.push(...drills);
-      parsedSheets.push(`${last.sheetName}(演练)`);
+    let best: { sheetName: string; drills: DutyDrill[] } | null = null;
+    for (const candidate of drillCandidates) {
+      const drills = parseDrillSheet(candidate.rows, drillYear);
+      if (!best || drills.length >= best.drills.length) {
+        best = { sheetName: candidate.sheetName, drills };
+      }
+    }
+    if (best && best.drills.length > 0) {
+      allDrills.push(...best.drills);
+      parsedSheets.push(`${best.sheetName}(演练)`);
+    }
+  }
+
+  // 解析年度计划表：取解析出周演练条数最多的一张（同名多版本时取最新）
+  if (weekDrillCandidates.length > 0) {
+    const year = Number(allShifts[0]?.date?.slice(0, 4)) || defaultYear;
+    let best: { sheetName: string; drills: DutyWeekDrill[] } | null = null;
+    for (const candidate of weekDrillCandidates) {
+      const drills = parseWeekDrillSheet(candidate.rows, year);
+      if (!best || drills.length >= best.drills.length) best = { sheetName: candidate.sheetName, drills };
+    }
+    if (best && best.drills.length > 0) {
+      yearDrills.push(...best.drills);
+      parsedSheets.push(`${best.sheetName}(年度计划)`);
     }
   }
 
@@ -135,6 +166,7 @@ export async function parseDutyExcelFile(file: File): Promise<DutyParseResult> {
       description: `Excel 导入：${parsedSheets.length} 个工作表（${parsedSheets.join('、')}），${personSet.size} 人`,
       shifts: allShifts,
       drills: allDrills.length > 0 ? allDrills : undefined,
+      weekDrills: yearDrills.length > 0 ? yearDrills : undefined,
       roles: allRoles.length > 0 ? allRoles : undefined
     },
     preview: {
@@ -142,6 +174,7 @@ export async function parseDutyExcelFile(file: File): Promise<DutyParseResult> {
       totalDays: new Set(allShifts.map(s => s.date)).size,
       totalShifts: allShifts.length,
       totalDrills: allDrills.length,
+      totalWeekDrills: yearDrills.length,
       dateRange,
       shiftDistribution: shiftCountByType
     }

@@ -227,6 +227,16 @@ export interface DutyDrill {
   name: string;   // 演练名称
 }
 
+// 年度演练计划中的一项：某一周要开展的演练（每周 1-2 项，不区分班组）
+export interface DutyWeekDrill {
+  week: number;   // ISO 周次，如 47
+  start: string;  // 该周周一 YYYY-MM-DD
+  end: string;    // 该周周五 YYYY-MM-DD
+  name: string;   // 演练名称（原表「演练名称」列，可能是多行共用的合并名称）
+  scene?: string; // 具体演练场景（原表「演练场景」列，区分同名下的不同场景）
+  major?: string; // 专业（电气 / 暖通 / 弱电 …）
+}
+
 // 岗位标签类型：巡检区域 / 做表 / 班内轮休；旧数据没有该字段，按巡检处理
 export type DutyRolePostKind = 'patrol' | 'report' | 'rest';
 
@@ -255,6 +265,8 @@ export interface SharedDutySnapshot {
 export interface SharedDutyBatch {
   id: string;
   changes: Record<string, { expected: string | null; value: DutyAnnotation }>;
+  /** 已提交管理员审核时的审批单 ID；存在时客户端不再重复上传这一批 */
+  submitted?: string;
 }
 export interface SharedDutyState {
   snapshot?: SharedDutySnapshot;
@@ -270,6 +282,7 @@ export interface DutySchedule {
   description?: string;
   shifts: DutyShift[];
   drills?: DutyDrill[];   // 演练抽检计划（日期+班组→演练名称）
+  weekDrills?: DutyWeekDrill[]; // 年度计划展开的周演练（每周 1-2 项，不区分班组）
   roles?: DutyRoleAssignment[]; // 岗位划分（日期+班组→岗位→人员）
   createdAt: string;
   updatedAt: string;
@@ -317,6 +330,7 @@ export interface JsonDutyScheduleData {
   description?: string;
   shifts: JsonDutyShiftData[];
   drills?: DutyDrill[];
+  weekDrills?: DutyWeekDrill[];
   roles?: DutyRoleAssignment[];
 }
 

@@ -259,7 +259,7 @@ async fn udp_read(state: &Arc<Shared>, path: &str, offset: u64) -> (u16, Value) 
             bytes.truncate(n);
             return Ok((200, total, bytes));
         }
-        let response = route(state, "GET", path, &[]).await?;
+        let response = route(state, "GET", path, &[], None).await?;
         let status = response.status().as_u16();
         let bytes = to_bytes(response.into_body(), MAX_FILE as usize)
             .await
@@ -298,10 +298,10 @@ fn bytes_response(status: u16, mime: &str, bytes: Vec<u8>) -> Response<Body> {
         .header("Cache-Control", "no-store")
         .header("X-Content-Type-Options", "nosniff")
         .header("Access-Control-Allow-Origin", "*")
-        .header("Access-Control-Allow-Methods", "GET, PUT, OPTIONS")
+        .header("Access-Control-Allow-Methods", "GET, POST, PUT, OPTIONS")
         .header(
             "Access-Control-Allow-Headers",
-            "Authorization, Content-Type",
+            "Authorization, Content-Type, X-Account-Token",
         )
         .body(Body::from(bytes))
         .unwrap();
@@ -328,6 +328,7 @@ async fn handle(
         ..RequestDetail::default()
     };
     let content_type = req.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").to_owned();
+    let account_token = req.headers().get("x-account-token").and_then(|v| v.to_str().ok()).map(|v| v.to_owned());
     let authorized = req
         .headers()
         .get("authorization")
@@ -352,10 +353,10 @@ async fn handle(
         {
             Ok(Ok(body)) => {
                 download = body.len() as u64;
-                if !path.starts_with("/api/v1/duty-shared/") {
+                if !path.starts_with("/api/v1/duty-shared/") && !path.starts_with("/api/v1/accounts") {
                     detail.request_body = request_log::preview(&body, &content_type, secret);
                 }
-                match route(&state, &method, &path, &body).await {
+                match route(&state, &method, &path, &body, account_token.as_deref()).await {
                     Ok(r) => r,
                     Err((code, e)) => response(code, json!({"error":e})),
                 }
@@ -371,7 +372,7 @@ async fn handle(
     let upload = res.body().size_hint().exact().or_else(|| res.headers().get("content-length").and_then(|v|v.to_str().ok()?.parse().ok())).unwrap_or(0);
     detail.duration_ms = started.elapsed().as_millis() as u64;
     detail.response_headers = request_log::headers(res.headers(), secret);
-    detail.response_body = (!path.starts_with("/api/v1/duty-shared/")).then(|| res.extensions().get::<BodyPreview>())
+    detail.response_body = (!path.starts_with("/api/v1/duty-shared/") && !path.starts_with("/api/v1/accounts")).then(|| res.extensions().get::<BodyPreview>())
         .flatten().cloned().unwrap_or(BodyPreview {
         kind: "binary".into(), text: "流式文件，内容不展开".into(), truncated: false,
     });
@@ -390,7 +391,13 @@ async fn handle(
     res
 }
 type ApiResult = Result<Response<Body>, (u16, String)>;
-async fn shared_duty(state: &Arc<Shared>, method: &str, rest: &str, body: &[u8]) -> ApiResult {
+async fn shared_duty(
+    state: &Arc<Shared>,
+    method: &str,
+    rest: &str,
+    body: &[u8],
+    account: Option<crate::accounts::PublicUser>,
+) -> ApiResult {
     let (since, resource) = if let Some(watch) = rest.strip_prefix("watch/") {
         let (version, resource) = watch.split_once('/').ok_or((400, "订阅路径无效".into()))?;
         let version = version.parse::<u64>().map_err(|_| (400, "共享版本无效".into()))?;
@@ -414,6 +421,31 @@ async fn shared_duty(state: &Arc<Shared>, method: &str, rest: &str, body: &[u8])
     let key = format!("{:x}", Sha256::digest(identity.as_bytes()));
     let document = state.data_dir.join("duty-shared").join(format!("{key}.json"));
     if method == "PUT" {
+        // member 的提交进入待审队列，由管理员逐条批复后才写入共享快照。
+        if account.as_ref().is_some_and(|user| user.role != "admin") {
+            let (batch_id, changes) = crate::duty_shared::parse(body)?;
+            let user = account.unwrap();
+            let dir = state.data_dir.clone();
+            let approval = crate::duty_approvals::Approval {
+                id: uuid::Uuid::new_v4().to_string(),
+                batch_id,
+                account: user.id,
+                account_name: user.username,
+                resource_id: id.to_owned(),
+                relative: relative.to_string_lossy().replace('\\', "/"),
+                changes,
+                target_revision: crate::duty_shared::read(&document)?.revision,
+                created_at: now(),
+            };
+            let queued = tokio::task::spawn_blocking(move || crate::duty_approvals::add(&dir, approval))
+                .await
+                .map_err(|error| (500, error.to_string()))??;
+            return Ok(response(202, json!({
+                "pending": true,
+                "approvalId": queued.id,
+                "message": "已提交管理员审核"
+            })));
+        }
         let _guard = state.duty_lock.lock().await;
         let body = body.to_vec();
         let (status, snapshot, changed) = tokio::task::spawn_blocking(move || crate::duty_shared::save(&document, &body))
@@ -439,9 +471,198 @@ async fn shared_duty(state: &Arc<Shared>, method: &str, rest: &str, body: &[u8])
     }
 }
 
-async fn route(state: &Arc<Shared>, method: &str, path: &str, body: &[u8]) -> ApiResult {
+async fn accounts_route(
+    state: &Arc<Shared>,
+    method: &str,
+    rest: &str,
+    body: &[u8],
+    account: Option<&crate::accounts::PublicUser>,
+    token: Option<&str>,
+) -> ApiResult {
+    let dir = state.data_dir.clone();
+    let input = || -> Result<Value, (u16, String)> {
+        serde_json::from_slice(body).map_err(|_| (400, "JSON 格式无效".into()))
+    };
+    match (method, rest) {
+        ("POST", "/register") => {
+            let value = input()?;
+            let user = crate::accounts::register(
+                &dir,
+                value["username"].as_str().unwrap_or_default(),
+                value["password"].as_str().unwrap_or_default(),
+            )?;
+            Ok(response(201, json!({"user":user,"message":"注册成功，等待管理员开通"})))
+        }
+        ("POST", "/login") => {
+            let value = input()?;
+            let (token, user) = crate::accounts::login(
+                &dir,
+                value["username"].as_str().unwrap_or_default(),
+                value["password"].as_str().unwrap_or_default(),
+            )?;
+            Ok(response(200, json!({"token":token,"user":user})))
+        }
+        ("POST", "/logout") => {
+            let token = token.ok_or((401, "请先登录".into()))?;
+            let _lock = state.sync_lock.lock().await;
+            crate::accounts::logout(&dir, token)?;
+            Ok(response(204, Value::Null))
+        }
+        ("GET", "/me") => {
+            let user = account.ok_or((401, "请先登录".into()))?;
+            Ok(response(200, json!({"user":user})))
+        }
+        ("GET", "") => {
+            require_admin(account)?;
+            let _lock = state.sync_lock.lock().await;
+            let users = crate::accounts::list(&dir)?;
+            Ok(response(200, json!({"users":users})))
+        }
+        ("POST", "/create") => {
+            require_admin(account)?;
+            let value = input()?;
+            let _lock = state.sync_lock.lock().await;
+            let user = crate::accounts::create(
+                &dir,
+                value["username"].as_str().unwrap_or_default(),
+                value["password"].as_str().unwrap_or_default(),
+                value["role"].as_str().unwrap_or("member"),
+                value["enabled"].as_bool().unwrap_or(true),
+            )?;
+            Ok(response(201, json!({"user":user})))
+        }
+        ("POST", rest) if rest.ends_with("/enabled") => {
+            require_admin(account)?;
+            let id = rest.trim_end_matches("/enabled").trim_start_matches('/');
+            if !valid_id(id) {
+                return Err((400, "账号标识无效".into()));
+            }
+            let value = input()?;
+            let _lock = state.sync_lock.lock().await;
+            let user = crate::accounts::set_enabled(&dir, id, value["enabled"].as_bool().unwrap_or(false))?;
+            Ok(response(200, json!({"user":user})))
+        }
+        _ => Err((404, "账户接口不存在".into())),
+    }
+}
+
+fn require_admin(account: Option<&crate::accounts::PublicUser>) -> Result<(), (u16, String)> {
+    match account {
+        Some(user) if user.role == "admin" => Ok(()),
+        Some(_) => Err((403, "需要管理员权限".into())),
+        None => Err((401, "请先登录".into())),
+    }
+}
+
+/// 审批项附带共享快照里的当前值，供服务台展示差异。
+fn with_current(data_dir: &Path, items: Vec<crate::duty_approvals::Approval>) -> Value {
+    let value = items.into_iter().map(|item| {
+        let key = format!("{:x}", Sha256::digest(format!("{}/{}", item.resource_id, item.relative).as_bytes()));
+        let snapshot = crate::duty_shared::read(&data_dir.join("duty-shared").join(format!("{key}.json")))
+            .unwrap_or_default();
+        let current: serde_json::Map<String, Value> = item.changes.keys()
+            .map(|key| (key.clone(), snapshot.entries.get(key).map(|entry| entry.value.clone()).unwrap_or(Value::Null)))
+            .collect();
+        json!({
+            "id": item.id,
+            "batchId": item.batch_id,
+            "account": item.account,
+            "accountName": item.account_name,
+            "resourceId": item.resource_id,
+            "relative": item.relative,
+            "revision": snapshot.revision,
+            "targetRevision": item.target_revision,
+            "createdAt": item.created_at,
+            "changes": item.changes,
+            "current": current,
+        })
+    }).collect::<Vec<_>>();
+    json!({"items": value})
+}
+
+async fn approvals_route(
+    state: &Arc<Shared>,
+    method: &str,
+    rest: &str,
+    body: &[u8],
+    account: Option<&crate::accounts::PublicUser>,
+) -> ApiResult {
+    let dir = state.data_dir.clone();
+    match (method, rest) {
+        ("GET", "/mine") => {
+            let user = account.ok_or((401, "请先登录".into()))?;
+            let items = crate::duty_approvals::mine(&dir, &user.id)?;
+            Ok(response(200, with_current(&dir, items)))
+        }
+        ("GET", "") => {
+            require_admin(account)?;
+            let items = crate::duty_approvals::list_all(&dir)?;
+            Ok(response(200, with_current(&dir, items)))
+        }
+        ("POST", rest) if rest.ends_with("/decide") => {
+            require_admin(account)?;
+            let id = rest.trim_end_matches("/decide").trim_start_matches('/');
+            let input: Value = serde_json::from_slice(body).map_err(|_| (400, "JSON 格式无效".into()))?;
+            let approve: Vec<String> = input["approve"].as_array().map(|keys| keys.iter()
+                .filter_map(|key| key.as_str().map(str::to_owned)).collect()).unwrap_or_default();
+            let approval = crate::duty_approvals::find(&dir, id)?
+                .ok_or((404, "审批项不存在".into()))?;
+            let mut accepted = vec![];
+            let mut skipped = vec![];
+            for (key, value) in &approval.changes {
+                if approve.iter().any(|item| item == key) {
+                    accepted.push((key.clone(), value.clone()));
+                } else {
+                    skipped.push(key.clone());
+                }
+            }
+            let key = format!("{:x}", Sha256::digest(
+                format!("{}/{}", approval.resource_id, approval.relative).as_bytes()));
+            let document = dir.join("duty-shared").join(format!("{key}.json"));
+            let batch_id = format!("approve-{}", approval.id);
+            let _guard = state.duty_lock.lock().await;
+            let accepted_for_apply = accepted.clone();
+            let batch_for_apply = batch_id.clone();
+            let (status, snapshot, changed) = tokio::task::spawn_blocking(move || {
+                crate::duty_shared::apply(&document, &batch_for_apply, &accepted_for_apply)
+            })
+            .await.map_err(|error| (500, error.to_string()))??;
+            if status != 200 {
+                return Err((status, "批复写入失败".into()));
+            }
+            if changed {
+                state.duty_changes.send_modify(|change| *change = change.wrapping_add(1));
+            }
+            crate::duty_approvals::remove(&dir, &approval)?;
+            Ok(response(200, json!({
+                "revision": snapshot.revision,
+                "applied": accepted.iter().map(|(key, _)| key.clone()).collect::<Vec<_>>(),
+                "skipped": skipped,
+            })))
+        }
+        _ => Err((404, "审批接口不存在".into())),
+    }
+}
+
+async fn route(
+    state: &Arc<Shared>,
+    method: &str,
+    path: &str,
+    body: &[u8],
+    account_token: Option<&str>,
+) -> ApiResult {
+    let account = match account_token {
+        Some(token) => crate::accounts::from_token(&state.data_dir, token)?,
+        None => None,
+    };
     if let Some(rest) = path.strip_prefix("/api/v1/duty-shared/") {
-        return shared_duty(state, method, rest, body).await;
+        return shared_duty(state, method, rest, body, account).await;
+    }
+    if let Some(rest) = path.strip_prefix("/api/v1/accounts") {
+        return accounts_route(state, method, rest, body, account.as_ref(), account_token).await;
+    }
+    if let Some(rest) = path.strip_prefix("/api/v1/duty-approvals") {
+        return approvals_route(state, method, rest, body, account.as_ref()).await;
     }
     if let Some(rest) = path.strip_prefix("/api/v1/text-history/") {
         let _lock = state.sync_lock.lock().await;
@@ -1364,6 +1585,132 @@ mod tests {
                     .to_string_lossy()
                     .starts_with("bank-service-test-")
         );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn accounts_seed_login_and_member_changes_require_approval() {
+        let dir = std::env::temp_dir().join(format!("accounts-test-{}", uuid::Uuid::new_v4()));
+        let published = dir.join("published");
+        fs::create_dir_all(&published).unwrap();
+        fs::write(published.join("排班表.xlsx"), b"reference workbook").unwrap();
+        let socket = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = socket.local_addr().unwrap().port();
+        drop(socket);
+        let mut config = Config::default();
+        config.port = port;
+        config.mounts = vec![Mount {
+            id: "duty".into(), name: "排班表".into(), path: published.to_string_lossy().into(),
+            kind: "duty".into(), enabled: true,
+        }];
+        let service = start(config.clone(), dir.join("state")).await.unwrap();
+        let base = format!("http://127.0.0.1:{port}");
+        let client = reqwest::Client::new();
+        let resource = format!("duty/{}", encoded(Path::new("排班表.xlsx")));
+        let sheet = format!("{base}/api/v1/duty-shared/sheet/{resource}");
+
+        let post = |path: String, body: Value| {
+            client.post(format!("{base}{path}")).bearer_auth(&config.access_token)
+                .header("Content-Type", "application/json").body(body.to_string()).send()
+        };
+        let read = |response: reqwest::Response| async move {
+            let status = response.status().as_u16();
+            let bytes = response.bytes().await.unwrap();
+            (status, serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null))
+        };
+        // 内置 admin/admin 可直接登录，错误密码被拒绝。
+        assert_eq!(post("/api/v1/accounts/login".into(), json!({"username":"admin","password":"wrong"}))
+            .await.unwrap().status(), 401);
+        let (status, admin) = read(post("/api/v1/accounts/login".into(),
+            json!({"username":"admin","password":"admin"})).await.unwrap()).await;
+        assert_eq!(status, 200);
+        let admin_token = admin["token"].as_str().unwrap().to_owned();
+        assert_eq!(admin["user"]["role"], "admin");
+        assert!(admin["user"].get("passwordHash").is_none());
+
+        // 自助注册的账号默认未开通，登录被拒；管理员开通后可登录。
+        let (status, registered) = read(post("/api/v1/accounts/register".into(),
+            json!({"username":"zhangsan","password":"secret123"})).await.unwrap()).await;
+        assert_eq!(status, 201);
+        assert_eq!(post("/api/v1/accounts/login".into(),
+            json!({"username":"zhangsan","password":"secret123"})).await.unwrap().status(), 403);
+        let member_id = registered["user"]["id"].as_str().unwrap();
+        assert_eq!(client.post(format!("{base}/api/v1/accounts/{member_id}/enabled"))
+            .bearer_auth(&config.access_token).header("X-Account-Token", &admin_token)
+            .header("Content-Type", "application/json").body(json!({"enabled":true}).to_string())
+            .send().await.unwrap().status(), 200);
+        let (_, member) = read(post("/api/v1/accounts/login".into(),
+            json!({"username":"zhangsan","password":"secret123"})).await.unwrap()).await;
+        let member_token = member["token"].as_str().unwrap().to_owned();
+
+        let change = json!({"id":"member-change","changes":{"role/2026-11-29/C/night":{
+            "expected":null,"value":{"date":"2026-11-29","group":"C","shiftType":"night","posts":[{"person":"赵锐","name":"四层"}]}
+        }}});
+        let put = |token: Option<&str>| {
+            let mut request = client.put(&sheet).bearer_auth(&config.access_token)
+                .header("Content-Type", "application/json").body(change.to_string());
+            if let Some(token) = token { request = request.header("X-Account-Token", token); }
+            request.send()
+        };
+        // member 提交只入队，共享快照保持不变。
+        let queued = put(Some(&member_token)).await.unwrap();
+        assert_eq!(queued.status(), 202);
+        let pending: Value = serde_json::from_slice(&queued.bytes().await.unwrap()).unwrap();
+        assert_eq!(pending["pending"], true);
+        let get = || async {
+            serde_json::from_slice::<Value>(&client.get(&sheet).bearer_auth(&config.access_token)
+                .send().await.unwrap().bytes().await.unwrap()).unwrap()
+        };
+        assert_eq!(get().await["revision"], 0);
+        // 重复提交同一 batch 不重复入队。
+        assert_eq!(put(Some(&member_token)).await.unwrap().status(), 202);
+        let (_, list) = read(client.get(format!("{base}/api/v1/duty-approvals"))
+            .bearer_auth(&config.access_token).header("X-Account-Token", &admin_token)
+            .send().await.unwrap()).await;
+        assert_eq!(list["items"].as_array().unwrap().len(), 1);
+        assert_eq!(list["items"][0]["accountName"], "zhangsan");
+        // 非管理员不能查看待审列表。
+        assert_eq!(client.get(format!("{base}/api/v1/duty-approvals"))
+            .bearer_auth(&config.access_token).header("X-Account-Token", &member_token)
+            .send().await.unwrap().status(), 403);
+
+        let approval_id = list["items"][0]["id"].as_str().unwrap();
+        let (status, decided) = read(client.post(format!("{base}/api/v1/duty-approvals/{approval_id}/decide"))
+            .bearer_auth(&config.access_token).header("X-Account-Token", &admin_token)
+            .header("Content-Type", "application/json")
+            .body(json!({"approve":["role/2026-11-29/C/night"]}).to_string())
+            .send().await.unwrap()).await;
+        assert_eq!(status, 200);
+        assert_eq!(decided["revision"], 1);
+        let snapshot = get().await;
+        assert_eq!(snapshot["entries"]["role/2026-11-29/C/night"]["value"]["posts"][0]["person"], "赵锐");
+        let (_, left) = read(client.get(format!("{base}/api/v1/duty-approvals"))
+            .bearer_auth(&config.access_token).header("X-Account-Token", &admin_token)
+            .send().await.unwrap()).await;
+        assert_eq!(left["items"].as_array().unwrap().len(), 0);
+
+        // 再次修改同一字段：批复时该 key 已有旧版本，仍需能覆盖写入。
+        let second = json!({"id":"member-change-2","changes":{"role/2026-11-29/C/night":{
+            "expected":null,"value":{"date":"2026-11-29","group":"C","shiftType":"night","posts":[{"person":"钱进","name":"四层"}]}
+        }}});
+        assert_eq!(client.put(&sheet).bearer_auth(&config.access_token)
+            .header("X-Account-Token", &member_token)
+            .header("Content-Type", "application/json").body(second.to_string())
+            .send().await.unwrap().status(), 202);
+        let (_, again) = read(client.get(format!("{base}/api/v1/duty-approvals"))
+            .bearer_auth(&config.access_token).header("X-Account-Token", &admin_token)
+            .send().await.unwrap()).await;
+        let second_id = again["items"][0]["id"].as_str().unwrap();
+        let (status, decided) = read(client.post(format!("{base}/api/v1/duty-approvals/{second_id}/decide"))
+            .bearer_auth(&config.access_token).header("X-Account-Token", &admin_token)
+            .header("Content-Type", "application/json")
+            .body(json!({"approve":["role/2026-11-29/C/night"]}).to_string())
+            .send().await.unwrap()).await;
+        assert_eq!(status, 200);
+        assert_eq!(decided["revision"], 2);
+        assert_eq!(get().await["entries"]["role/2026-11-29/C/night"]["value"]["posts"][0]["person"], "钱进");
+
+        service.stop().await.unwrap();
         fs::remove_dir_all(dir).unwrap();
     }
 }

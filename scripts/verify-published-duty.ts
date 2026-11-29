@@ -87,9 +87,11 @@ assert.equal(synced.name, item.name);
 assert.equal(synced.sourceSha, item.sha);
 assert.deepEqual(dutyWithSharedAnnotations(synced).drills, [localDrill], '更新参考表必须保留待提交的共享标注');
 assert.deepEqual(synced.drills, local.drills, '标注不得改写参考数据');
-// JSON remains supported, including drill and role metadata.
-const data = { name: '新版值班表', shifts: [{ date: '2026-10-21', shiftType: '夜班', personInCharge: '测试人员' }],
-  drills: [{ date: '2026-10-21', content: '测试演练' }], roles: [{ group: 'C', leader: '测试人员', posts: [] }] };
+// JSON 与 Excel 共用解析：中文班次归一化，演练 / 岗位 / 名单完整保留，并按已有班次推算全年。
+const data = { name: '新版值班表', shifts: [{ date: '2026-10-21', shiftType: '夜班', personInCharge: '测试人员', group: 'C' }],
+  drills: [{ date: '2026-10-21', group: 'C', name: '测试演练' }],
+  roles: [{ date: '2026-10-21', group: 'C', shiftType: '夜班', leader: '测试人员',
+    posts: [{ name: '(左)柴发+一层', person: '巡检人员', kind: 'patrol' }] }] };
 binary = new TextEncoder().encode(JSON.stringify(data));
 item = { ...item, sha: await contentHash(binary) };
 await assert.rejects(syncDataNow('public'), /识别|文件|Unsupported|格式/);
@@ -97,8 +99,11 @@ assert.equal(duties.getState().duties.length, 1, 'Malformed Excel must leave exi
 const jsonItem = { ...item, filename: 'duty/值班表.json', downloadUrl: `${base}/files/duty/值班表.json` };
 const json = await downloadPublishedDuty(jsonItem, token);
 assert.equal(json.shifts[0].shiftType, 'night');
+assert.equal(json.shifts[0].personInCharge, '测试人员');
 assert.deepEqual(json.drills, data.drills);
-assert.deepEqual(json.roles, data.roles);
+assert.equal(json.roles?.[0]?.leader, '测试人员');
+assert.deepEqual(json.roles?.[0]?.posts, data.roles[0].posts);
+assert(json.shifts.length > 300, 'JSON 导入与 Excel 一致：按已有班次推算全年班次');
 await assert.rejects(downloadPublishedDuty({ ...jsonItem, sha: '0'.repeat(64) }, token), /完整性校验失败/);
 assert(duties.getState().duties.some(d => d.id === original.id && dutyWithSharedAnnotations(d).drills?.some(drill => drill.name === localDrill.name)));
 
@@ -120,7 +125,9 @@ duties.setState({ duties: [stale] });
 assert.deepEqual(await autoUpdateDuties(), { updated: 1, failed: 0 });
 const current = duties.getState().duties[0];
 assert.equal(current.id, stale.id);
-assert.deepEqual(current.roles, updatedRoles);
+const currentRoles = current.roles || [];
+assert(currentRoles.some(role => role.date === '2026-11-28' && role.posts.some(post => post.person === '赵锐')));
+assert(!currentRoles.some(role => role.posts.some(post => post.person === '旧人员')), '旧岗位不得残留');
 assert.equal(current.sourceSha, item.sha);
 
 // Recover an update that recorded its SHA while leaving old roles on screen.
@@ -128,7 +135,7 @@ duties.setState({ duties: [{ ...current, roles: stale.roles }] });
 requests = [];
 assert.deepEqual(await autoUpdateDuties(), { updated: 1, failed: 0 });
 assert(requests.every(request => request.url.endsWith('/duty-index.json')), 'Recovery must reuse the saved baseline without downloading again');
-assert.deepEqual(duties.getState().duties[0].roles, updatedRoles);
+assert(!(duties.getState().duties[0].roles || []).some(role => role.posts.some(post => post.person === '旧人员')), 'Recovery must replace stale roles');
 const toastCount = useToastStore.getState().toasts.length;
 binary = new TextEncoder().encode(JSON.stringify({ ...data, name: item.name, description: '元数据更新', roles: updatedRoles }));
 item = { ...item, sha: await contentHash(binary) };
