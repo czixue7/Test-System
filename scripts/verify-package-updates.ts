@@ -53,6 +53,17 @@ await assert.rejects(configuredRelease(),/有效更新/);
 nav('Android x86','Linux i686');
 assert.equal(platformAsset([{name:'app_arm64.apk',browser_download_url:'/arm64'}]),null);
 assert.equal(platformAsset([{name:'app_arm64.apk',browser_download_url:'/arm64'},{name:'app_universal.apk',browser_download_url:'/universal'}])?.browser_download_url,'/universal');
+// 同一发布里旧构建附件排在前面时，必须按构建号取最新的，不能取第一个匹配项
+nav('Android arm64','Linux aarch64');
+assert.equal(platformAsset([
+  {name:'Answer_Test_v0.4.6_build20260101A_arm64.apk',browser_download_url:'/old'},
+  {name:'Answer_Test_v0.4.6_build20261129C_arm64.apk',browser_download_url:'/new'},
+])?.browser_download_url,'/new');
+nav('Win32','Win32');
+assert.equal(platformAsset([
+  {name:'Answer_Test_v0.4.6_build20260101A_x64.exe',browser_download_url:'/old'},
+  {name:'Answer_Test_v0.4.6_build20261129C_x64.exe',browser_download_url:'/new'},
+])?.browser_download_url,'/new');
 console.log('✓ 服务台更新：平台独立选版本、任意数字构建号、相对路径前缀、鉴权下载、桌面原生下载、越界地址拒绝、架构过滤');
 assert.equal(compareBuildNumbers('261021','20261021'),0);
 assert(compareBuildNumbers('261022','20261021')>0);

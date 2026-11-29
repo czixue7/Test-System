@@ -1,5 +1,17 @@
 type Asset = { name: string; browser_download_url: string };
 
+/** 文件名里的构建号（YYYYMMDD + 可选字母）排序值；无构建号返回 -1。 */
+const buildRank = (name: string): number => {
+  const matched = name.toLowerCase().match(/(20\d{6})([a-z]?)(?!\d)/);
+  if (!matched) return -1;
+  const letter = matched[2] ? matched[2].charCodeAt(0) - 96 : 0;
+  return Number(matched[1]) * 100 + letter;
+};
+
+/** 同一版本里可能同时存在旧构建的附件（例如服务台无法删除的历史附件），统一取构建号最大的。 */
+const newestFirst = <T extends Asset>(assets: T[]): T[] =>
+  [...assets].sort((a, b) => buildRank(b.name) - buildRank(a.name));
+
 /** Keep release selection and download selection on the same platform rules. */
 export function platformAsset<T extends Asset>(assets: T[]): T | null {
   const ua = navigator.userAgent.toLowerCase();
@@ -18,10 +30,10 @@ export function platformAsset<T extends Asset>(assets: T[]): T | null {
     return '';
   };
   const target = arm64 ? 'arm64' : arm ? 'arm' : x64 ? 'x64' : x86 ? 'x86' : '';
-  const candidates = assets.filter(a => {
+  const candidates = newestFirst(assets.filter(a => {
     const n = a.name.toLowerCase(), arch = architecture(n);
     return !target || !arch || arch === target;
-  });
+  }));
   const find = (check: (name: string) => boolean) => candidates.find(a=>check(a.name.toLowerCase())) ?? null;
   if (android) return (target ? find(n=>n.endsWith('.apk') && architecture(n)===target) : null)
     ?? find(n=>n.endsWith('.apk') && n.includes('universal'))
