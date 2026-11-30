@@ -1231,7 +1231,7 @@ const DutySchedule: React.FC = () => {
                               {shiftLabel}
                             </span>
                           </div>
-                          {!isNight && drillNames.length > 0 && (
+                          {drillNames.length > 0 && (
                             <div className="mb-2 space-y-1">
                               {drillNames.map((name, i) => (
                                 <DrillMarquee key={i} text={name} onClick={() => { openDrillModal(drillNames.join('\n')); }} />
