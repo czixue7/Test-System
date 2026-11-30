@@ -150,20 +150,21 @@ export function startDutyLiveSync(intervalMs = 60000): () => void {
   const onVisible = () => {
     if (document.visibilityState === 'visible') void tick();
   };
+  const unsubscribe = useDataSourceStore.subscribe((state, previous) => {
+    if (state.sources !== previous.sources) void tick();
+  });
   const timer = window.setInterval(() => void tick(), intervalMs);
   document.addEventListener('visibilitychange', onVisible);
   window.addEventListener('focus', onVisible);
   void tick();
   return () => {
     stopped = true;
+    unsubscribe();
     window.clearInterval(timer);
     document.removeEventListener('visibilitychange', onVisible);
     window.removeEventListener('focus', onVisible);
   };
 }
-
-/** 已经尝试过认领的表不再重复下载，避免同名表被反复拉取。 */
-const bindAttempted = new Set<string>();
 
 /**
  * 把没有来源标记的本地值班表接到云端同名发布表。
@@ -173,7 +174,7 @@ const bindAttempted = new Set<string>();
 export async function bindUnlinkedDuties(): Promise<number> {
   const pending = useDutyScheduleStore
     .getState()
-    .duties.filter((duty) => !duty.sourceFilename && !bindAttempted.has(duty.id));
+    .duties.filter((duty) => !duty.sourceFilename);
   if (!pending.length || !hasServiceSource()) return 0;
   const index = await fetchDutyIndex({ serviceOnly: true });
   if (!index) return 0;
@@ -183,7 +184,6 @@ export async function bindUnlinkedDuties(): Promise<number> {
   ];
   let bound = 0;
   for (const duty of pending) {
-    bindAttempted.add(duty.id);
     const matches = items.filter((entry) => entry.item.name === duty.name);
     // 同名发布表不唯一时无法确定对应关系，保持原样，避免绑定到错误的表。
     if (matches.length !== 1) continue;
@@ -238,7 +238,7 @@ async function run(options: DutyAutoUpdateOptions): Promise<DutyAutoUpdateResult
 
   let index;
   try {
-    index = await fetchDutyIndex(options.quick ? { serviceOnly: true } : undefined);
+    index = await fetchDutyIndex({ serviceOnly: options.quick, keepDutyServiceBindings: true });
   } catch (error) {
     console.warn('[DutyAutoUpdate] 获取值班表索引失败:', error);
     return { updated: 0, failed: 0 };

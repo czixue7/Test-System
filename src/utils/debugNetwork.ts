@@ -2,7 +2,7 @@ import { redactText, sanitizeDebugUrl, sensitiveDebugKey } from './debugValues';
 
 export const BODY_LIMIT = 64 * 1024;
 export interface DebugRequest {
-  id: number; time: number; method: string; url: string; source: 'fetch' | 'xhr' | 'beacon';
+  id: number; time: number; method: string; url: string; source: 'fetch' | 'xhr' | 'beacon' | 'native';
   status: number | null; duration: number; error?: string; query?: Record<string, string[]>;
   requestHeaders?: Record<string, string>; responseHeaders?: Record<string, string>;
   requestBody?: string; responseBody?: string; bodyNote?: string;

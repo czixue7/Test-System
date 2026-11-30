@@ -71,23 +71,39 @@ async fn fetch_remote_bytes(url: String, bearer_token: Option<String>) -> Result
 
     let mut request = client
         .get(&url)
-        .header("User-Agent", "Answer-Test-App");
+        .header("User-Agent", "Answer-Test-App")
+        .header("Accept-Encoding", "gzip");
     if let Some(token) = bearer_token { request = request.bearer_auth(token); }
     let response = request.send()
         .await
         .map_err(|e| format!("请求失败 {}: {}", url, e))?;
 
-    let response = response
-        .error_for_status()
-        .map_err(|e| format!("服务器返回错误状态 {}: {}", url, e))?;
+    if !response.status().is_success() {
+        return Err(format!("服务器返回 HTTP {}: {}", response.status().as_u16(), url));
+    }
+    let gzip = response.headers().get("content-encoding")
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.eq_ignore_ascii_case("gzip"));
 
     let bytes = response
         .bytes()
         .await
         .map_err(|e| format!("读取数据失败 {}: {}", url, e))?;
 
-    log::info!("fetch_remote_bytes: 成功, url={}, 字节数={}", url, bytes.len());
-    Ok(Response::new(bytes.to_vec()))
+    let data = if gzip {
+        tokio::task::spawn_blocking(move || -> Result<Vec<u8>, String> {
+            use std::io::Read;
+            const MAX_DECOMPRESSED: usize = 128 * 1024 * 1024;
+            let mut data = Vec::new();
+            flate2::read::GzDecoder::new(bytes.as_ref()).take(MAX_DECOMPRESSED as u64 + 1)
+                .read_to_end(&mut data).map_err(|e| format!("解压数据失败: {e}"))?;
+            if data.len() > MAX_DECOMPRESSED { return Err("解压后文件超过 128 MiB".into()); }
+            Ok(data)
+        }).await.map_err(|e| e.to_string())??
+    } else {
+        bytes.to_vec()
+    };
+    Ok(Response::new(data))
 }
 
 #[tauri::command]

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createTriggerDrag, clampTrigger, type TriggerPoint } from '../src/utils/debugTriggerDrag';
-import { useDebugConsoleStore, startDebugCapture, stopDebugCapture, flushDebugLogs, clearDebugData, serializeDebugValue, sanitizeDebugUrl, LOG_LIMIT, REQUEST_LIMIT } from '../src/utils/debugConsole';
+import { useDebugConsoleStore, startDebugCapture, stopDebugCapture, flushDebugLogs, clearDebugData, serializeDebugValue, sanitizeDebugUrl, LOG_LIMIT, REQUEST_LIMIT, traceNativeRequest } from '../src/utils/debugConsole';
 
 const listeners = new Map<string, Set<EventListener>>();
 Object.assign(globalThis, { window: {
@@ -101,6 +101,16 @@ async function verify() {
     const xhr = new MockXHR(); xhr.open('GET', 'https://example.test/xhr'); xhr.send();
     assert.equal(useDebugConsoleStore.getState().requests.at(-1)!.source, 'xhr');
     assert.equal(useDebugConsoleStore.getState().requests.at(-1)!.status, 204);
+    await traceNativeRequest('GET', 'https://example.test/duty-index.json?token=private-query',
+      { Authorization: 'Bearer private-key' }, async () => 'ok', () => ({ status: 200, bodyNote: '2 字符' }));
+    const native = useDebugConsoleStore.getState().requests.at(-1)!;
+    assert.equal(native.source, 'native');
+    assert.equal(native.status, 200);
+    assert.deepEqual(native.requestHeaders?.authorization, '•••');
+    assert(!native.url.includes('private-query'));
+    await assert.rejects(traceNativeRequest('GET', 'https://example.test/files/rota.json', {},
+      async () => { throw new Error('HTTP 403'); }, () => ({ status: 200 })));
+    assert.equal(useDebugConsoleStore.getState().requests.at(-1)!.status, 403);
     for (let i = 0; i < REQUEST_LIMIT + 10; i++) await fetch(`https://example.test/item/${i}`);
     assert.equal(useDebugConsoleStore.getState().requests.length, REQUEST_LIMIT);
     const pending = fetch('https://example.test/pending');

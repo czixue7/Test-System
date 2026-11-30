@@ -97,6 +97,65 @@ assert.equal(
   'service:xyz:排班表.xlsx',
   '已有来源标记时按文件名精确匹配',
 );
+const json = { ...index.userDuties[0], filename: 'service:abc:排班表.json' };
+assert.equal(findPublishedDuty({ ...index, userDuties: [json] }, {
+  name: '排班表', sourceFilename: index.userDuties[0].filename, sourceType: 'user',
+})?.item, json);
+assert.equal(findPublishedDuty({ ...index, userDuties: [json, { ...json, filename: 'service:abc:排班表.xls' }] }, {
+  name: '排班表', sourceFilename: index.userDuties[0].filename, sourceType: 'user',
+}), null, '多个替代表不能自动绑定');
+assert.equal(findPublishedDuty({ ...index, userDuties: [{ ...json, filename: 'service:other:排班表.json' }] }, {
+  name: '排班表', sourceFilename: index.userDuties[0].filename, sourceType: 'user',
+}), null, '同名不同来源不能自动绑定');
+
+const { useDutyScheduleStore } = await import('../src/store/dutyScheduleStore');
+const dutyStore = useDutyScheduleStore.getState();
+saved.set('duty-schedules', JSON.stringify({ state: { duties: [base] } }));
+await dutyStore.loadDuties();
+assert.equal(dutyStore.getDuty(base.id)?.name, '排班表');
+dutyStore.deleteDuty(base.id);
+await dutyStore.loadDuties();
+assert.equal(dutyStore.getDuty(base.id), undefined, '旧缓存不能让已删除的排班表复活');
+const storage = globalThis.localStorage;
+const write = storage.setItem;
+storage.setItem = (key, value) => {
+  if (key === 'duty-schedules') throw new Error('QuotaExceededError');
+  write(key, value);
+};
+assert.doesNotThrow(() => dutyStore.importDuty(published), '旧的第二份 WebView 缓存不应阻断下载');
+storage.setItem = write;
+
+const { autoUpdateDuties } = await import('../src/utils/dutyAutoUpdate');
+const { useDataSourceStore } = await import('../src/store/dataSourceStore');
+const { contentHash } = await import('../src/utils/questionBankSync');
+const source = 'https://duty.test';
+const sourceName = `service:${encodeURIComponent(source)}:roster/排班表`;
+useDataSourceStore.getState().configure(source, 'test-access-token', 'test-space');
+for (const entry of useDataSourceStore.getState().sources) {
+  if (entry.url !== source) useDataSourceStore.getState().setSourceEnabled(entry.id, false);
+}
+useDutyScheduleStore.setState({ duties: [] });
+const localId = dutyStore.importDutyWithSha({ ...published, sourceType: 'user', name: '排班表' }, '0'.repeat(64), sourceName + '.xlsx');
+dutyStore.updateDuty(localId, { drills: [{ date: '2026-11-30', group: 'C', name: '待同步标注' }] });
+const bytes = JSON.stringify({ ...published, shifts: [shift('2026-12-01')] });
+const sha = await contentHash(bytes);
+const requests: string[] = [];
+globalThis.fetch = (async input => {
+  const path = new URL(String(input)).pathname;
+  requests.push(path);
+  if (path === '/duty-index.json') return Response.json({ systemDuties: [], userDuties: [{
+    name: '排班表', filename: 'roster/排班表.json', downloadUrl: '/files/roster/rota.json', sha,
+  }] });
+  assert.equal(path, '/files/roster/rota.json');
+  return new Response(bytes);
+}) as typeof fetch;
+assert.deepEqual(await autoUpdateDuties({ quick: true }), { updated: 1, failed: 0 });
+assert.deepEqual(requests, ['/duty-index.json', '/files/roster/rota.json']);
+const updated = dutyStore.getDuty(localId)!;
+assert.equal(updated.sourceFilename, sourceName + '.json');
+assert.equal(updated.sourceSha, sha);
+assert.equal(updated.sharedAnnotations?.pending.length, 1);
+assert.equal(useDutyScheduleStore.getState().duties.length, 1, '格式替换应更新现有表');
 
 console.log('✓ 值班表自动更新：覆盖班次、保留用户改过/删除的标注、未改条目跟随发布版本');
 console.log('✓ 旧值班表认领：名称唯一时匹配发布版本，同名多条不误替换，已有来源标记按文件名匹配');

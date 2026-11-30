@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { useDataSourceStore } from "../store/dataSourceStore";
 import { isTauri } from "./env";
 import { normalizeSourceUrl } from "./sourceConfig";
+import { traceNativeRequest } from "./debugConsole";
 export { normalizeSourceUrl } from "./sourceConfig";
 
 export function sourceUrl(
@@ -105,10 +106,14 @@ export async function sourceRequest<T>(
   for (let attempt = 0; ; attempt++) {
     try {
       if (isTauri()) {
-        const result = await invoke<{ status: number; body: string }>(
+        const result = await traceNativeRequest(method, url, {
+          Authorization: "•••",
+          ...(account ? { "X-Account-Token": "•••" } : {}),
+          ...(body ? { "Content-Type": "application/json" } : {}),
+        }, () => invoke<{ status: number; body: string }>(
           "data_source_request",
           { url, token, method, body, accountToken: account ?? null },
-        );
+        ), reply => ({ status: reply.status, bodyNote: `原生请求响应，${reply.body.length} 字符` }));
         status = result.status;
         text = result.body;
       } else {

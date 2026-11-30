@@ -33,13 +33,24 @@ export function findPublishedDuty(
 ): { item: DutyIndexItem; source: 'system' | 'user' } | null {
   if (duty.sourceFilename && duty.sourceType) {
     const item = findDutyInIndex(index, duty.sourceFilename, duty.sourceType);
-    return item ? { item, source: duty.sourceType } : null;
+    if (item) return { item, source: duty.sourceType };
+    // A published workbook can switch format without changing its service, mount or path stem.
+    const oldStem = serviceDutyStem(duty.sourceFilename);
+    if (!oldStem) return null;
+    const items = duty.sourceType === 'system' ? index.systemDuties : index.userDuties;
+    const replacements = items.filter(entry => serviceDutyStem(entry.filename) === oldStem);
+    return replacements.length === 1 ? { item: replacements[0], source: duty.sourceType } : null;
   }
   const matches: { item: DutyIndexItem; source: 'system' | 'user' }[] = [
     ...index.systemDuties.map((item) => ({ item, source: 'system' as const })),
     ...index.userDuties.map((item) => ({ item, source: 'user' as const })),
   ].filter((entry) => entry.item.name === duty.name);
   return matches.length === 1 ? matches[0] : null;
+}
+
+function serviceDutyStem(filename: string) {
+  if (!filename.startsWith('service:') || !/\.(?:xlsx?|json)$/i.test(filename)) return undefined;
+  return filename.replace(/\.(?:xlsx?|json)$/i, '');
 }
 
 export interface DutyStatus {

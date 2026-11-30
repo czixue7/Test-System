@@ -1,5 +1,4 @@
 import { create } from 'zustand';
-import { persist, createJSONStorage } from 'zustand/middleware';
 import { DutySchedule, SharedDutySnapshot, SharedDutyState } from '../types';
 import { getStoreValue, setStoreValue } from '../utils/tauriStore';
 import { diffAgainstPublished, initialSharedAnnotations, queueSharedAnnotations, rebaseDutyAfterRollback, sharedDutyReference } from '../utils/sharedDutyAnnotations';
@@ -52,28 +51,26 @@ const saveDuties = async (duties: DutySchedule[]) => {
   await setStoreValue(DUTY_STORAGE_KEY, duties);
 };
 
+function readLegacyDuties(): DutySchedule[] {
+  try {
+    const previous = JSON.parse(localStorage.getItem(DUTY_STORAGE_KEY) ?? 'null');
+    return Array.isArray(previous?.state?.duties) ? previous.state.duties : [];
+  } catch {
+    return [];
+  }
+}
+
 export const useDutyScheduleStore = create<DutyScheduleState>()(
-  persist(
     (set, get) => ({
       duties: [],
       isLoaded: false,
 
       loadDuties: async () => {
-        // 已由 zustand persist 从 localStorage 恢复的值班表
-        const existingDuties = get().duties;
-        const loadedDuties = await getStoreValue<DutySchedule[]>(DUTY_STORAGE_KEY, []);
-
-        // 合并：以 tauriStore 中的数据为主
-        const map = new Map<string, DutySchedule>();
-        for (const d of existingDuties) map.set(d.id, d);
-        for (const d of loadedDuties) map.set(d.id, d);
-
-        const merged = Array.from(map.values());
-        // 若 tauriStore 为空但 localStorage 有数据，则回写
-        if (loadedDuties.length === 0 && existingDuties.length > 0) {
-          await saveDuties([...existingDuties]);
-        }
-        set({ duties: merged, isLoaded: true });
+        // 一份表只走同一套持久化，避免重复占用 WebView 缓存。
+        const loaded = await getStoreValue<DutySchedule[] | null>(DUTY_STORAGE_KEY, null);
+        const duties = loaded ?? readLegacyDuties();
+        if (loaded === null && duties.length) await saveDuties(duties);
+        set({ duties, isLoaded: true });
       },
 
       importDuty: (dutyData) => {
@@ -258,11 +255,6 @@ export const useDutyScheduleStore = create<DutyScheduleState>()(
 
       getDuty: (id) => get().duties.find((d) => d.id === id)
     }),
-    {
-      name: DUTY_STORAGE_KEY,
-      storage: createJSONStorage(() => localStorage)
-    }
-  )
 );
 
 function updateShared(

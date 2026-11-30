@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { isTauri } from "./env";
+import { traceNativeRequest } from "./debugConsole";
 import { sourceTokenFor } from "./dataSourceRequest";
 import { enabledSources, sourcesFingerprint } from "../store/dataSourceStore";
 import {
@@ -121,10 +122,10 @@ export async function fetchRemoteText(
     try {
       const token = sourceTokenFor(url);
       if (isTauri())
-        return await invoke<string>("fetch_remote_text", {
+        return await traceNativeRequest("GET", url, token ? { Authorization: "•••" } : {}, () => invoke<string>("fetch_remote_text", {
           url,
           bearerToken: token,
-        });
+        }), text => ({ status: 200, bodyNote: `已收到文本，${text.length} 字符` }));
       const response = await fetch(url, {
         cache: "no-store",
         signal: AbortSignal.timeout(30000),
@@ -169,10 +170,10 @@ export async function fetchRemoteBytes(
     try {
       const token = tokenOverride ?? sourceTokenFor(url);
       if (isTauri()) {
-        const data = await invoke<ArrayBuffer | number[] | Uint8Array>(
+        const data = await traceNativeRequest("GET", url, token ? { Authorization: "•••" } : {}, () => invoke<ArrayBuffer | number[] | Uint8Array>(
           "fetch_remote_bytes",
           { url, bearerToken: token },
-        );
+        ), bytes => ({ status: 200, bodyNote: `已收到文件，${Array.isArray(bytes) ? bytes.length : bytes.byteLength} 字节` }));
         if (data instanceof ArrayBuffer) return data;
         if (Array.isArray(data)) return new Uint8Array(data).buffer;
         return new Uint8Array(data).buffer;

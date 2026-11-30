@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { snapshotDebugValue, serializeDebugValue, sanitizeDebugUrl, type DebugValue } from './debugValues';
-import { installDebugNetworkCapture, debugQuery, type DebugRequest } from './debugNetwork';
+import { installDebugNetworkCapture, debugQuery, debugHeaders, type DebugRequest } from './debugNetwork';
+import { redactText } from './debugValues';
 import { evaluateDebugCommand } from './debugEvaluator';
 export { serializeDebugValue, sanitizeDebugUrl, redactText } from './debugValues';
 export type { DebugRequest } from './debugNetwork';
@@ -50,6 +51,41 @@ export function clearDebugData(tab: 'logs' | 'network'): void {
   else useDebugConsoleStore.setState({ requests: [] });
 }
 
+function addRequest(method: string, url: string, source: DebugRequest['source']): DebugRequest | null {
+  const state = useDebugConsoleStore.getState();
+  if (!state.enabled || state.paused) return null;
+  const request: DebugRequest = { id: ++sequence, time: Date.now(), method: method.toUpperCase(), url: sanitizeDebugUrl(url), query: debugQuery(url), source, status: null, duration: 0 };
+  useDebugConsoleStore.setState({ requests: [...state.requests, request].slice(-REQUEST_LIMIT) });
+  return request;
+}
+
+function patchRequest(request: DebugRequest | null, patch: Partial<DebugRequest>) {
+  if (!request) return;
+  useDebugConsoleStore.setState(state => ({ requests: state.requests.map(item => item.id === request.id ? { ...item, ...patch } : item) }));
+}
+
+/** The Tauri HTTP commands bypass Fetch/XHR. Record their request and result explicitly. */
+export async function traceNativeRequest<T>(
+  method: string, url: string, headers: HeadersInit,
+  send: () => Promise<T>, result: (value: T) => { status: number; bodyNote?: string },
+): Promise<T> {
+  const current = generation;
+  const request = addRequest(method, url, 'native');
+  if (!request) return send();
+  patchRequest(request, { requestHeaders: debugHeaders(headers) });
+  const started = performance.now();
+  try {
+    const value = await send();
+    if (generation === current) patchRequest(request, { ...result(value), duration: Math.round(performance.now() - started) });
+    return value;
+  } catch (error) {
+    const message = redactText(error instanceof Error ? error.message : String(error));
+    const status = Number(message.match(/(?:HTTP status|HTTP)\s+(\d{3})/i)?.[1]) || 0;
+    if (generation === current) patchRequest(request, { status, error: message, duration: Math.round(performance.now() - started) });
+    throw error;
+  }
+}
+
 export function startDebugCapture(): void {
   if (restore || typeof window === 'undefined') return;
   const current = ++generation;
@@ -72,15 +108,9 @@ export function startDebugCapture(): void {
 
   cleanups.push(installDebugNetworkCapture({
     active: () => generation === current,
-    add: (method, url, source) => {
-      if (useDebugConsoleStore.getState().paused || generation !== current) return null;
-      const request: DebugRequest = { id: ++sequence, time: Date.now(), method: method.toUpperCase(), url: sanitizeDebugUrl(url), query: debugQuery(url), source, status: null, duration: 0 };
-      useDebugConsoleStore.setState(state => ({ requests: [...state.requests, request].slice(-REQUEST_LIMIT) }));
-      return request;
-    },
+    add: (method, url, source) => generation === current ? addRequest(method, url, source) : null,
     patch: (request, patch) => {
-      if (!request || generation !== current) return;
-      useDebugConsoleStore.setState(state => ({ requests: state.requests.map(item => item.id === request.id ? { ...item, ...patch } : item) }));
+      if (generation === current) patchRequest(request, patch);
     },
   }));
   restore = () => cleanups.reverse().forEach(cleanup => cleanup());
