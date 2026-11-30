@@ -50,7 +50,8 @@ export default function RequestHistory({ records, direction, loadDetail = loadRe
     catch (e) { if (ticket === sequence.current) setError(String(e)); }
     finally { if (ticket === sequence.current) setLoading(false); }
   };
-  const rows = records.map((record, index) => ({ record, key: record.id || `${record.time}-${record.path}-${index}` }))
+  const transfers = records.filter(record => record.upload > 0 || record.download > 0);
+  const rows = transfers.map((record, index) => ({ record, key: record.id || `${record.time}-${record.path}-${index}` }))
     .reverse().filter(({ record }) => direction === 'all' || requestDirection(record) === direction);
   return <div className="table-wrap" tabIndex={0} aria-label="最近请求列表">
     <table><thead><tr><th>时间</th><th>请求与资源</th><th>状态</th>
@@ -77,7 +78,7 @@ export default function RequestHistory({ records, direction, loadDetail = loadRe
             <div><dt>响应状态</dt><dd>{r.status}</dd></div><div><dt>发送给客户端</dt><dd>{bytes(r.upload)}</dd></div>
             <div><dt>接收客户端数据</dt><dd>{bytes(r.download)}</dd></div>
             <div><dt>处理耗时</dt><dd>{detail ? `${detail.durationMs} ms` : '未记录'}</dd></div>
-            <div><dt>请求地址</dt><dd><code>{r.path}{detail?.query ? `?${detail.query}` : ''}</code></dd></div>
+            <div><dt>请求地址</dt><dd><code>{r.path}{detail?.query && detail.query !== '=' ? `?${detail.query}` : ''}</code></dd></div>
             {detail?.localPath && <div className="request-file-path"><dt>本地资源文件</dt><dd>{detail.localPath}</dd></div>}
           </dl>
           {loading ? <p role="status">正在读取详情…</p> : error ? <p className="warning" role="alert">{error}</p> : detail ? <>
@@ -88,7 +89,7 @@ export default function RequestHistory({ records, direction, loadDetail = loadRe
         </div></td></tr>}
       </React.Fragment>;
     })}</tbody></table>
-    {!records.length && <p className="empty-small">暂无请求，客户端连接后自动显示。</p>}
-    {!!records.length && !rows.length && <p className="empty-small">当前方向没有请求记录。</p>}
+    {!transfers.length && <p className="empty-small">暂无客户端传输记录。</p>}
+    {!!transfers.length && !rows.length && <p className="empty-small">当前方向没有请求记录。</p>}
   </div>;
 }

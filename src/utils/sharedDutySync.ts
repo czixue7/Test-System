@@ -25,6 +25,7 @@ function connect(id: string, filename: string, target: { base: string; resource:
   let stopped = false;
   let watching = false;
   let writing = false;
+  let ready = false;
   let readTimer: ReturnType<typeof setTimeout> | undefined;
   let writeTimer: ReturnType<typeof setTimeout> | undefined;
   const store = useDutyScheduleStore.getState;
@@ -45,15 +46,15 @@ function connect(id: string, filename: string, target: { base: string; resource:
     watching = true;
     let delay = 0;
     try {
-      const revision = current()?.snapshot?.revision;
+      const basis = current()?.snapshot;
+      const revision = ready ? basis?.revision : undefined;
       const path = revision == null ? `sheet/${target.resource}` : `watch/${revision}/${target.resource}`;
       const { status, data } = await sourceRequest<SharedDutySnapshot>(endpoint + path, options);
       if (active() && status === 200) {
         const snapshot = parseSnapshot(data);
-        if (revision != null && snapshot.revision < revision) {
-          throw new Error('服务台共享数据版本低于本机副本，请检查服务台的数据目录');
-        }
-        store().receiveSharedDuty(id, filename, snapshot);
+        store().receiveSharedDuty(id, filename, snapshot, undefined, { basis });
+        ready = true;
+        void upload();
       }
     } catch (error) {
       delay = retryMs;
@@ -70,7 +71,7 @@ function connect(id: string, filename: string, target: { base: string; resource:
   };
 
   const upload = async () => {
-    if (!active() || writing || writeTimer) return;
+    if (!active() || !ready || writing || writeTimer) return;
     const local = current();
     // 已提交审核的批次不再重发，等管理员批复或驳回。
     const batch = local?.pending.find(item => !item.submitted);
@@ -145,14 +146,14 @@ export function startSharedDutySync() {
         if (!target) continue;
         const source = sources.find(item => item.enabled && item.kind === 'service' && item.url === target.base);
         if (!source) continue;
-        const { status, data } = await sourceRequest<{ items: { batchId: string; resourceId: string; relative: string }[] }>(
+        const { status, data } = await sourceRequest<{ items: { id: string; resourceId: string; relative: string }[] }>(
           'api/v1/duty-approvals/mine',
           { base: target.base, token: source.token },
         );
         if (status !== 200 || !Array.isArray(data?.items)) continue;
         const ids = data.items
           .filter(item => approvalResource(item.resourceId, item.relative) === target.resource)
-          .map(item => item.batchId);
+          .map(item => item.id);
         useDutyScheduleStore.getState().syncSharedDutyApprovals(duty.id, ids);
       }
     } catch {

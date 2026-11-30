@@ -85,7 +85,13 @@ export async function setStoreValue<T>(key: string, value: T): Promise<void> {
   try {
     localStorage.setItem(getLocalStorageKey(key), JSON.stringify(value));
   } catch (e) {
-    console.error('[tauriStore] Failed to save to localStorage:', e);
+    const name = (e as { name?: string })?.name;
+    if (name === 'QuotaExceededError' || name === 'NS_ERROR_DOM_QUOTA_REACHED') {
+      // 题库等大数据会超出浏览器配额，这是可预期的降级，不应以错误级别打扰用户
+      console.warn('[tauriStore] 本地缓存超出配额，已跳过浏览器备份:', key);
+    } else {
+      console.error('[tauriStore] Failed to save to localStorage:', e);
+    }
     // 写入失败时清掉旧备份，避免后续读到「更旧的」localStorage 值（改用插件里的最新值）
     try {
       localStorage.removeItem(getLocalStorageKey(key));

@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod endpoint;
+mod frp_proxy;
 mod accounts;
 mod api_config;
 mod duty_approvals;
@@ -43,6 +44,7 @@ async fn save_api_config(space: String, base_revision: u64, data: Value, state: 
 #[tauri::command]
 async fn get_state(state: State<'_, AppState>) -> Result<Value, String> {
     let rt = state.runtime.lock().await;
+    let active_fetches = rt.running.as_ref().map(|r| r.shared.active_fetches()).unwrap_or_default();
     let mut metrics = if let Some(r) = &rt.running {
         r.shared.metrics.lock().map_err(|e| e.to_string())?.clone()
     } else if state.dir.join("traffic.json").exists() {
@@ -53,7 +55,7 @@ async fn get_state(state: State<'_, AppState>) -> Result<Value, String> {
     // Full previews are fetched only when a record is opened, not on every poll.
     for record in &mut metrics.records { record.detail = None; }
     Ok(
-        json!({"config":rt.config,"running":rt.running.is_some(),"metrics":metrics,"dataDir":state.dir}),
+        json!({"config":rt.config,"running":rt.running.is_some(),"metrics":metrics,"dataDir":state.dir,"activeFetches":active_fetches}),
     )
 }
 #[tauri::command]
@@ -131,7 +133,7 @@ async fn test_endpoint(
 ) -> Result<endpoint::TestResult, String> {
     endpoint::probe(&url, port, &token).await
 }
-/// 服务台自身的内部请求通道：复用当前服务端口与访问密钥，供账户/审核面板调用。
+/// 账户和审核面板直接调用服务逻辑，不生成客户端流量记录。
 #[tauri::command]
 async fn desk_request(
     method: String,
@@ -143,33 +145,18 @@ async fn desk_request(
     if !["GET", "POST"].contains(&method.as_str()) {
         return Err("请求方法无效".into());
     }
-    let (port, token) = {
-        let rt = state.runtime.lock().await;
-        (rt.config.port, rt.config.access_token.clone())
-    };
-    if !path.starts_with("api/v1/") || path.contains("..") {
+    let path = path.trim_start_matches('/');
+    if !(path == "api/v1/accounts" || path.starts_with("api/v1/accounts/")
+        || path == "api/v1/duty-approvals" || path.starts_with("api/v1/duty-approvals/"))
+        || path.contains("..") {
         return Err("接口路径无效".into());
     }
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(30))
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(|e| e.to_string())?;
-    let mut request = client
-        .request(
-            if method == "POST" { reqwest::Method::POST } else { reqwest::Method::GET },
-            format!("http://127.0.0.1:{port}/{path}"),
-        )
-        .bearer_auth(token);
-    if let Some(account) = account_token {
-        request = request.header("X-Account-Token", account);
-    }
-    if let Some(body) = body {
-        request = request.header("Content-Type", "application/json").body(body);
-    }
-    let response = request.send().await.map_err(|e| e.to_string())?;
-    let status = response.status().as_u16();
-    let text = response.text().await.map_err(|e| e.to_string())?;
+    let service = state.runtime.lock().await.running.as_ref()
+        .map(|running| running.shared.clone()).ok_or("服务未启动")?;
+    let path = format!("/{path}");
+    let (status, text) = tokio::time::timeout(std::time::Duration::from_secs(30),
+        server::desk_request(&service, &method, &path, body.as_deref().unwrap_or("").as_bytes(), account_token.as_deref()))
+        .await.map_err(|_| "内部请求超时")??;
     Ok(json!({ "status": status, "body": text }))
 }
 #[tauri::command]
@@ -220,6 +207,7 @@ fn main() {
         .position(|arg| arg == "--data-dir")
         .and_then(|i| args.get(i + 1))
         .map(PathBuf::from);
+    let start_on_launch = args.iter().any(|arg| arg == "--start-service");
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(move |app| {
@@ -241,11 +229,17 @@ fn main() {
                 write_json(&file, &config).map_err(std::io::Error::other)?;
             }
             accounts::ensure(&dir).map_err(|e| std::io::Error::other(e.1))?;
+            let running = if start_on_launch {
+                Some(tauri::async_runtime::block_on(server::start(config.clone(), dir.clone()))
+                    .map_err(std::io::Error::other)?)
+            } else {
+                None
+            };
             app.manage(AppState {
                 dir,
                 runtime: tokio::sync::Mutex::new(Runtime {
                     config,
-                    running: None,
+                    running,
                 }),
             });
             tray::setup(app)?;

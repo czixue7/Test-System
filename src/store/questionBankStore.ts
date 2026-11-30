@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { persist, createJSONStorage } from 'zustand/middleware';
+import { persist, createJSONStorage, type StateStorage } from 'zustand/middleware';
 import { QuestionBank, Question, BankImageInfo } from '../types';
 import { getStoreValue, setStoreValue } from '../utils/tauriStore';
 import { loadBuiltInBanks, isBuiltInBank } from '../utils/builtInBanks';
@@ -89,6 +89,39 @@ const loadBuiltInBankUpdates = async (): Promise<Map<string, Partial<QuestionBan
     });
   });
   return map;
+};
+
+/**
+ * 题库数据可能超过浏览器 localStorage 配额（约 5MB），setItem 会抛 QuotaExceededError。
+ * persist 在 set 时同步写入，抛错会中断调用方（表现为「加载题库失败」+ 未处理的 Promise 拒绝）。
+ * 这里吞掉缓存写入失败：内存与 tauriStore 文件仍保存，只放弃这份浏览器缓存。
+ */
+const warnedStorageKeys = new Set<string>();
+const safeLocalStorage: StateStorage = {
+  getItem: (name) => {
+    try {
+      return localStorage.getItem(name);
+    } catch {
+      return null;
+    }
+  },
+  setItem: (name, value) => {
+    try {
+      localStorage.setItem(name, value);
+    } catch (error) {
+      if (!warnedStorageKeys.has(name)) {
+        warnedStorageKeys.add(name);
+        console.warn(`[questionBankStore] 本地缓存写入失败，已跳过（${name}）:`, error);
+      }
+    }
+  },
+  removeItem: (name) => {
+    try {
+      localStorage.removeItem(name);
+    } catch {
+      // 忽略清理失败
+    }
+  }
 };
 
 export const useQuestionBankStore = create<QuestionBankState>()(
@@ -332,7 +365,7 @@ export const useQuestionBankStore = create<QuestionBankState>()(
     }),
     {
       name: 'question-banks',
-      storage: createJSONStorage(() => localStorage),
+      storage: createJSONStorage(() => safeLocalStorage),
       partialize: (state) => ({ banks: state.banks.filter(bank => !isBuiltInBank(bank.id)) }),
     }
   )

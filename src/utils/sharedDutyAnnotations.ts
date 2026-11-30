@@ -17,6 +17,28 @@ export function sharedDutyReference(filename?: string) {
   }
 }
 
+/** Rebase queued edits only where a rollback left no competing update. */
+export function rebaseDutyAfterRollback(shared: SharedDutyState, snapshot: SharedDutySnapshot) {
+  const previous = shared.snapshot;
+  if (!previous || snapshot.revision > previous.revision) return shared.pending;
+  return shared.pending.map(batch => {
+    if (batch.submitted) return batch;
+    let changed = false;
+    const changes = Object.fromEntries(Object.entries(batch.changes).map(([key, change]) => {
+      const before = previous.entries[key];
+      const remote = snapshot.entries[key];
+      const expected = remote?.version ?? null;
+      if (change.expected === expected || change.expected !== (before?.version ?? null)
+        || (remote && (!before || canonicalJson(remote.value) !== canonicalJson(before.value)))) {
+        return [key, change];
+      }
+      changed = true;
+      return [key, { ...change, expected }];
+    }));
+    return changed ? { ...batch, changes } : batch;
+  });
+}
+
 const drillKey = (item: DutyDrill) => `drill/${item.date}/${item.group}`;
 const roleKey = (item: DutyRoleAssignment) =>
   `role/${item.date}/${item.group}/${item.shiftType === 'night' ? 'night' : 'white'}`;

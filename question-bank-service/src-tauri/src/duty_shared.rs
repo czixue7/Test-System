@@ -1,7 +1,7 @@
 use crate::model::{read_json, valid_id, write_json};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{collections::BTreeMap, path::Path};
+use std::{collections::BTreeMap, fs, io::ErrorKind, path::{Path, PathBuf}};
 
 pub type ApiError = (u16, String);
 
@@ -45,6 +45,30 @@ fn load(file: &Path) -> Result<Document, ApiError> {
 
 pub fn read(file: &Path) -> Result<Snapshot, ApiError> {
     Ok(load(file)?.snapshot)
+}
+
+fn regular_file(path: &Path) -> Result<bool, ApiError> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_file() => Ok(true),
+        Ok(_) => Err((500, "共享标注路径必须是普通文件".into())),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+        Err(error) => Err((500, error.to_string())),
+    }
+}
+
+/// The caller holds the shared-duty lock while checking and migrating the document.
+pub fn beside_workbook(workbook: &Path, legacy: &Path) -> Result<PathBuf, ApiError> {
+    let filename = workbook.file_name().ok_or((404, "找不到发布排班表".into()))?;
+    let mut sidecar = std::ffi::OsString::from(".");
+    sidecar.push(filename);
+    sidecar.push(".annotations.json");
+    let document = workbook.with_file_name(sidecar);
+    regular_file(&document.with_extension("tmp"))?;
+    if !regular_file(&document)? && regular_file(legacy)? {
+        let previous = load(legacy)?;
+        write_json(&document, &previous).map_err(|error| (500, error))?;
+    }
+    Ok(document)
 }
 
 fn date_key(date: &str) -> bool {

@@ -97,7 +97,7 @@ pub fn headers(headers: &HeaderMap, secret: &str) -> BTreeMap<String, String> {
 }
 
 pub fn query(query: &str, secret: &str) -> String {
-    clip(&query.split('&').take(64).map(|part| {
+    clip(&query.split('&').filter(|part| !part.is_empty()).take(64).map(|part| {
         let (key, value) = part.split_once('=').unwrap_or((part, ""));
         let key = percent_encoding::percent_decode_str(key).decode_utf8_lossy();
         let value = percent_encoding::percent_decode_str(value).decode_utf8_lossy();

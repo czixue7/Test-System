@@ -43,6 +43,84 @@ button:hover:not(:disabled) { background: var(--soft); border-color: var(--accen
 button:disabled, input:disabled, select:disabled { opacity: .48; cursor: default; }
 button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible, .table-wrap:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 input, select { min-width: 0; border: 1px solid var(--line); border-radius: 6px; background: var(--input); color: var(--text); padding: 9px 10px; }
+
+/* The selected value comes first. Use the existing theme colors for the control,
+   the chevron and the picker, including when the picker has native styling. */
+select {
+  appearance: none;
+  padding-inline: 10px 28px;
+  min-height: 32px;
+  border-radius: 8px;
+  border-color: color-mix(in srgb, var(--line) 68%, var(--muted));
+  background-image: linear-gradient(45deg, transparent 50%, var(--traffic-muted) 50%),
+                    linear-gradient(135deg, var(--traffic-muted) 50%, transparent 50%);
+  background-position: right 15px center, right 11px center;
+  background-repeat: no-repeat;
+  background-size: 4px 4px;
+  transition: background-color .15s, border-color .15s;
+}
+select:hover:not(:disabled) {
+  border-color: var(--accent);
+  background-color: color-mix(in srgb, var(--input) 75%, var(--soft));
+}
+select option { color: var(--text); background-color: var(--panel); }
+
+@supports (appearance: base-select) {
+  select, select::picker(select) { appearance: base-select; }
+  select {
+    align-items: center;
+    gap: 8px;
+    padding-inline: 10px;
+    background-image: none;
+  }
+  select::picker-icon {
+    content: "";
+    box-sizing: border-box;
+    flex: 0 0 7px;
+    width: 7px;
+    height: 7px;
+    margin-inline-start: auto;
+    margin-block-start: -3px;
+    color: var(--traffic-muted);
+    border-inline-end: 1.5px solid;
+    border-block-end: 1.5px solid;
+    transform: rotate(45deg);
+  }
+  select:open { border-color: var(--accent); }
+  select:open::picker-icon { transform: translateY(3px) rotate(225deg); }
+  select::picker(select) {
+    min-inline-size: 124px;
+    max-inline-size: calc(100vw - 16px);
+    max-block-size: min(320px, 70dvh);
+    margin-block: 5px;
+    padding: 4px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--panel);
+    color: var(--text);
+    box-shadow: 0 8px 24px rgb(0 0 0 / .18);
+    overscroll-behavior: contain;
+  }
+  select option {
+    gap: 10px;
+    min-height: 32px;
+    padding: 6px 9px;
+    border-radius: 6px;
+    font-weight: 500;
+  }
+  select option:checked { background-color: var(--soft); color: var(--accent); }
+  select option:hover:not(:disabled), select option:focus-visible {
+    background-color: var(--soft);
+    outline: none;
+  }
+  select option::checkmark { order: 1; margin-inline-start: auto; }
+}
+
+@media (forced-colors: active) {
+  select { appearance: auto; background-image: none; padding-inline: 10px; }
+  select::picker(select) { appearance: auto; }
+}
+
 input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--accent); margin: 0; padding: 0; }
 h1, h2, h3, p { margin-top: 0; }
 h1 { font-size: 23px; letter-spacing: -.5px; margin-bottom: 4px; font-weight: 650; }
@@ -56,10 +134,10 @@ small { color: var(--muted); font-size: 11px; }
 .brand-mark { width: 31px; height: 31px; border-radius: 8px; background: var(--soft); color: var(--accent); display: grid; place-items: center; }
 .brand-mark svg { width: 21px; height: 21px; }
 nav { display: flex; gap: 5px; align-items: center; }
-nav button { display: flex; gap: 8px; align-items: center; padding: 8px 13px; border-color: transparent; background: transparent; color: var(--muted); font-size: 12px; }
+nav button { display: flex; gap: 8px; align-items: center; padding: 8px 13px; border-color: transparent; background: transparent; color: var(--muted); font-size: 12px; white-space: nowrap; }
 nav button.active { color: var(--accent); background: var(--soft); font-weight: 600; }
 .sidebar-bottom { margin-left: auto; display: flex; align-items: center; gap: 16px; }
-.sidebar-bottom select { width: 108px; padding: 6px 9px; font-size: 11px; background: transparent; }
+.sidebar-bottom select { width: 108px; padding-block: 6px; font-size: 11px; }
 .service-state { display: flex; align-items: center; gap: 7px; font-size: 11px; color: var(--muted); white-space: nowrap; }
 .service-state.is-running { color: var(--accent); }
 .status-dot { width: 6px; height: 6px; background: var(--muted); border-radius: 50%; }
@@ -121,9 +199,9 @@ header p, .panel-head p { color: var(--muted); font-size: 12px; margin: 0; }
 .path-control { display: flex; gap: 7px; }
 .path-control input { width: 100%; font-size: 11px; padding: 7px 9px; }
 .path-control button { font-size: 11px; padding: 6px 9px; white-space: nowrap; }
-.mount-row > select { font-size: 12px; padding: 8px; }
 .mount-type-control { display: grid; gap: 6px; min-width: 0; }
-.mount-type-control select, .mount-type-control input { width: 100%; min-width: 0; font-size: 12px; padding: 8px; }
+.mount-type-control select, .mount-type-control input { width: 100%; min-width: 0; font-size: 12px; padding-block: 8px; }
+.mount-type-control input { padding-inline: 8px; }
 .mount-type-control > span { font-size: 10px; color: var(--muted); }
 .quiet { background: transparent; border-color: transparent; color: var(--muted); font-size: 11px; padding: 7px; }
 footer { display: flex; justify-content: space-between; align-items: center; gap: 10px; border-top: 1px solid var(--line); padding-top: 12px; font-size: 11px; color: var(--muted); }
@@ -207,7 +285,7 @@ td small { display: block; margin-top: 4px; font-size: 10px; }
 .transfer-cell { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .requests-panel .panel-head { margin-bottom: 8px; flex-wrap: wrap; }
 .requests-panel .panel-head h2 { margin: 0; }
-.requests-panel .panel-head select { padding: 7px 9px; font-size: 11px; }
+.requests-panel .panel-head select { padding-block: 7px; font-size: 11px; }
 .requests-panel td:first-child { width: 160px; white-space: nowrap; color: var(--muted); font-variant-numeric: tabular-nums; }
 .requests-panel td:nth-child(3) { width: 65px; }
 .requests-panel th:nth-last-child(-n+2) { width: 135px; }
@@ -222,7 +300,7 @@ td small { display: block; margin-top: 4px; font-size: 10px; }
 .preview-badge { font-size: 10px; font-weight: 400; letter-spacing: 0; padding: 3px 6px; border: 1px solid var(--line); border-radius: 4px; }
 .traffic-workspace .trend-panel { flex: 0 0 auto; padding: 12px 16px; margin-bottom: 12px; }
 .traffic-summary { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 16px; align-items: center; padding-bottom: 9px; border-bottom: 1px solid var(--line); }
-.traffic-summary > select { font-size: 12px; padding: 7px 9px; }
+.traffic-summary > select { font-size: 12px; padding-block: 7px; }
 .traffic-summary .overview { margin: 0; padding: 0; border: 0; }
 .traffic-summary .stats article { display: flex; align-items: baseline; gap: 9px; padding-top: 0; padding-bottom: 0; min-width: 0; }
 .traffic-summary .stats article + article { padding-left: 16px; }
@@ -233,6 +311,13 @@ td small { display: block; margin-top: 4px; font-size: 10px; }
 .traffic-workspace .legend { gap: 16px; margin: 0 0 3px; }
 .chart-area { stroke: none; pointer-events: none; }
 .traffic-workspace .requests-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 12px 16px; margin: 0; }
+.client-activity-panel .panel-head h2 { margin: 0; }
+.client-activity-panel .panel-head small { margin-left: 8px; font-weight: 400; }
+.client-activity-panel th:first-child { width: 27%; }
+.client-activity-panel th:last-child { width: 140px; }
+.client-activity-panel td { overflow-wrap: anywhere; }
+.client-activity-panel td:last-child { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.client-activity-panel .table-wrap { max-height: 360px; }
 .traffic-workspace .requests-panel > .panel-head { flex-shrink: 0; margin-bottom: 7px; }
 .traffic-workspace .table-wrap { flex: 1; min-height: 0; max-height: none; }
 .traffic-workspace td, .traffic-workspace th { padding: 8px 9px; }
@@ -315,14 +400,16 @@ td small { display: block; margin-top: 4px; font-size: 10px; }
   .api-space-controls > label { flex-basis: 100%; }
 }
 @media (max-width: 1050px) {
-  .app-bar { gap: 20px; padding: 0 18px; }
+  .app-bar { gap: 12px; padding: 0 18px; }
+  nav { gap: 3px; }
+  nav button { gap: 5px; padding-inline: 7px; }
+  .sidebar-bottom { gap: 12px; }
   main { padding: 18px; }
   .publish-grid { gap: 12px; }
   .publish-side { gap: 12px; }
   .mount-row { grid-template-columns: 18px minmax(0, 1fr) 80px; gap: 9px; }
   .mount-row .quiet { grid-column: 3; justify-self: end; padding: 3px 7px; }
   .mount-info { grid-row: span 2; }
-  .mount-row > select { width: 80px; }
   .empty { padding: 28px 5px; gap: 12px; }
 }
 @media (max-width: 760px) {
@@ -331,8 +418,8 @@ td small { display: block; margin-top: 4px; font-size: 10px; }
   .sidebar-bottom { gap: 8px; }
   .sidebar-bottom select { width: 96px; }
   .service-state { display: none; }
-  nav { order: 3; width: 100%; }
-  nav button { flex: 1; justify-content: center; padding: 7px 10px; }
+  nav { order: 3; width: 100%; overflow-x: auto; }
+  nav button { flex: 1 0 auto; justify-content: center; padding: 7px 10px; }
   main { padding: 14px; }
   .publish-workspace { display: block; overflow: auto; }
   header { gap: 10px; flex-wrap: wrap; }

@@ -8,6 +8,7 @@ export type Mount = {
 export type Config = {
   host: string;
   port: number;
+  frpProxyPort?: number | null;
   accessToken: string;
   theme: string;
   mounts: Mount[];

@@ -154,7 +154,19 @@ export default function ServiceSettings({
                 value={config.port}
                 onChange={(e) => onChange({ port: Number(e.target.value) })}
               />
-              <small>第三方 frp 的本地目标端口。</small>
+              <small>普通 HTTP 和本机访问使用此端口。</small>
+            </label>
+            <label className="field">
+              <span>FRP 真实 IP 端口</span>
+              <input
+                type="number"
+                min="1"
+                max="65535"
+                placeholder="例如 18081"
+                value={config.frpProxyPort ?? ""}
+                onChange={(e) => onChange({ frpProxyPort: e.target.value === "" ? null : Number(e.target.value) })}
+              />
+              <small>仅监听 127.0.0.1。启用 Proxy Protocol v2 的 frpc 转发到此端口。</small>
             </label>
             <label className="field">
               <span>访问密钥</span>

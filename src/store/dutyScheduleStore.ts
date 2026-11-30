@@ -2,7 +2,8 @@ import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import { DutySchedule, SharedDutySnapshot, SharedDutyState } from '../types';
 import { getStoreValue, setStoreValue } from '../utils/tauriStore';
-import { diffAgainstPublished, initialSharedAnnotations, queueSharedAnnotations, sharedDutyReference } from '../utils/sharedDutyAnnotations';
+import { diffAgainstPublished, initialSharedAnnotations, queueSharedAnnotations, rebaseDutyAfterRollback, sharedDutyReference } from '../utils/sharedDutyAnnotations';
+import { canonicalJson } from '../utils/dataSyncMerge';
 import { DUTY_PARSER_VERSION } from '../utils/dutyParsers/types';
 
 function generateId(): string {
@@ -31,7 +32,7 @@ interface DutyScheduleState {
   markSharedDutyApproval: (id: string, batchId: string, approvalId: string) => void;
   /** 用最新待审列表清理已批复的批次：批复后不再出现在队列里的批次从待提交中移除 */
   syncSharedDutyApprovals: (id: string, activeIds: string[]) => void;
-  receiveSharedDuty: (id: string, filename: string, snapshot: SharedDutySnapshot, batch?: { id: string; conflict: boolean }) => void;
+  receiveSharedDuty: (id: string, filename: string, snapshot: SharedDutySnapshot, batch?: { id: string; conflict: boolean }, read?: { basis?: SharedDutySnapshot }) => void;
   setSharedDutyError: (id: string, filename: string, error: string) => void;
   resolveSharedDutyConflict: (id: string, keepLocal: boolean) => void;
   /** 应用发布源的新版本：保存新数据，并以发布版本作为后续标注比对基准 */
@@ -182,16 +183,21 @@ export const useDutyScheduleStore = create<DutyScheduleState>()(
         });
       },
 
-      receiveSharedDuty: (id, filename, snapshot, batch) => {
+      receiveSharedDuty: (id, filename, snapshot, batch, read) => {
         updateShared(id, filename, (d, current) => {
           const shared = current ?? initialSharedAnnotations(d);
-          const nextSnapshot = !shared.snapshot || snapshot.revision > shared.snapshot.revision ? snapshot : shared.snapshot;
+          if (read && read.basis !== shared.snapshot) return current;
+          const replace = !shared.snapshot || snapshot.revision > shared.snapshot.revision
+            || (read && canonicalJson(snapshot) !== canonicalJson(shared.snapshot));
+          const nextSnapshot = replace ? snapshot : shared.snapshot;
+          const rollback = replace && shared.snapshot && snapshot.revision <= shared.snapshot.revision;
+          const rebased = rollback ? rebaseDutyAfterRollback(shared, snapshot) : shared.pending;
           // 按批次 id 移除，而不是假定提交的一定是第一项：前面可能已有提交待审的批次。
           const finished = batch ? shared.pending.find((item) => item.id === batch.id) : undefined;
           const pending = finished && !batch!.conflict
-            ? shared.pending.filter((item) => item.id !== batch!.id)
-            : shared.pending;
-          const conflict = finished ? batch!.conflict : shared.conflict;
+            ? rebased.filter((item) => item.id !== batch!.id)
+            : rebased;
+          const conflict = finished ? batch!.conflict : rollback ? false : shared.conflict;
           if (current && nextSnapshot === shared.snapshot && pending === shared.pending && conflict === shared.conflict && !shared.error) return current;
           return { snapshot: nextSnapshot, pending, conflict };
         });

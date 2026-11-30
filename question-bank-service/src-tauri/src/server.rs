@@ -2,9 +2,10 @@ use crate::model::*;
 use crate::request_log::{self, BodyPreview, RequestDetail};
 pub use crate::request_log::Record;
 use axum::{
-    body::{to_bytes, Body},
-    extract::{ConnectInfo, State},
+    body::{to_bytes, Body, Bytes, HttpBody},
+    extract::{connect_info::Connected, ConnectInfo, State},
     http::{Request, Response},
+    serve::IncomingStream,
     Router,
 };
 use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
@@ -12,14 +13,17 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
+    collections::BTreeMap,
     fs,
     net::SocketAddr,
     path::{Component, Path, PathBuf},
+    pin::Pin,
     sync::{Arc, Mutex},
+    task::{Context, Poll},
 };
 use tokio::{
     net::{TcpListener, UdpSocket},
-    sync::{oneshot, Semaphore},
+    sync::{watch, Semaphore},
     task::JoinHandle,
 };
 
@@ -79,15 +83,96 @@ pub struct Shared {
     pub config: Config,
     pub data_dir: PathBuf,
     pub metrics: Mutex<Metrics>,
+    active_fetches: Mutex<BTreeMap<uuid::Uuid, ActiveFetch>>,
     pub(crate) sync_lock: tokio::sync::Mutex<()>,
     slots: Semaphore,
     duty_watch_slots: Semaphore,
     duty_lock: tokio::sync::Mutex<()>,
     duty_changes: tokio::sync::watch::Sender<u64>,
 }
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ActiveFetch {
+    ip: std::net::IpAddr,
+    resource: String,
+    started_at: u64,
+}
+
+struct FetchGuard {
+    state: Arc<Shared>,
+    id: uuid::Uuid,
+}
+
+impl FetchGuard {
+    fn new(state: &Arc<Shared>, peer: SocketAddr, resource: String) -> Self {
+        let id = uuid::Uuid::new_v4();
+        state.active_fetches.lock().unwrap().insert(id, ActiveFetch {
+            ip: peer.ip().to_canonical(),
+            resource,
+            started_at: now(),
+        });
+        Self { state: state.clone(), id }
+    }
+}
+
+impl Drop for FetchGuard {
+    fn drop(&mut self) {
+        self.state.active_fetches.lock().unwrap().remove(&self.id);
+    }
+}
+
+struct LoggedBody {
+    body: Body,
+    state: Arc<Shared>,
+    record: Option<Record>,
+    active: Option<FetchGuard>,
+}
+
+impl LoggedBody {
+    fn finish(&mut self) {
+        self.active.take();
+        if let Some(mut record) = self.record.take() {
+            if record.upload > 0 || record.download > 0 {
+                record.time = now();
+                self.state.metrics.lock().unwrap().record(record);
+            }
+        }
+    }
+}
+
+impl HttpBody for LoggedBody {
+    type Data = Bytes;
+    type Error = axum::Error;
+
+    fn poll_frame(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Result<http_body::Frame<Bytes>, Self::Error>>> {
+        match Pin::new(&mut self.body).poll_frame(cx) {
+            Poll::Ready(Some(Ok(frame))) => {
+                if let (Some(record), Some(bytes)) = (&mut self.record, frame.data_ref()) {
+                    record.upload += bytes.len() as u64;
+                }
+                if self.body.is_end_stream() { self.finish(); }
+                Poll::Ready(Some(Ok(frame)))
+            }
+            terminal @ (Poll::Ready(None) | Poll::Ready(Some(Err(_)))) => {
+                self.finish();
+                terminal
+            }
+            Poll::Pending => Poll::Pending,
+        }
+    }
+
+    fn is_end_stream(&self) -> bool { self.body.is_end_stream() }
+
+    fn size_hint(&self) -> http_body::SizeHint { self.body.size_hint() }
+}
+
+impl Drop for LoggedBody {
+    fn drop(&mut self) { self.finish(); }
+}
 pub struct Running {
     pub shared: Arc<Shared>,
-    stop: Option<oneshot::Sender<()>>,
+    stop: Option<watch::Sender<()>>,
     http: JoinHandle<()>,
     udp: JoinHandle<()>,
     flush: JoinHandle<()>,
@@ -112,6 +197,12 @@ impl Running {
     }
 }
 impl Shared {
+    pub fn active_fetches(&self) -> Vec<ActiveFetch> {
+        let mut fetches: Vec<_> = self.active_fetches.lock().unwrap().values().cloned().collect();
+        fetches.sort_by_key(|item| (item.ip, item.started_at));
+        fetches
+    }
+
     pub fn flush(&self) -> Result<(), String> {
         write_json(
             &self.data_dir.join("traffic.json"),
@@ -137,6 +228,12 @@ pub async fn start(config: Config, dir: PathBuf) -> Result<Running, String> {
     let socket = UdpSocket::bind(&addr)
         .await
         .map_err(|e| format!("UDP 端口无法监听：{e}"))?;
+    let frp_listener = if let Some(port) = config.frp_proxy_port {
+        Some(crate::frp_proxy::FrpListener::bind(port).await
+            .map_err(|e| format!("FRP 真实 IP 端口无法监听：{e}"))?)
+    } else {
+        None
+    };
     // A corrupt history must be reported, not silently overwritten.
     let history_path = dir.join("traffic.json");
     let mut metrics: Metrics = if history_path.exists() {
@@ -151,6 +248,7 @@ pub async fn start(config: Config, dir: PathBuf) -> Result<Running, String> {
         config,
         data_dir: dir,
         metrics: Mutex::new(metrics),
+        active_fetches: Mutex::default(),
         sync_lock: tokio::sync::Mutex::new(()),
         slots: Semaphore::new(32),
         duty_watch_slots: Semaphore::new(128),
@@ -158,16 +256,23 @@ pub async fn start(config: Config, dir: PathBuf) -> Result<Running, String> {
         duty_changes: tokio::sync::watch::channel(0).0,
     });
     let router = Router::new().fallback(handle).with_state(shared.clone());
-    let (stop, rx) = oneshot::channel();
+    let (stop, mut direct_shutdown) = watch::channel(());
+    let mut frp_shutdown = stop.subscribe();
     let http = tokio::spawn(async move {
-        let _ = axum::serve(
+        let direct = axum::serve(
             listener,
-            router.into_make_service_with_connect_info::<SocketAddr>(),
+            router.clone().into_make_service_with_connect_info::<ClientPeer>(),
         )
-        .with_graceful_shutdown(async {
-            let _ = rx.await;
-        })
-        .await;
+        .with_graceful_shutdown(async move {
+            let _ = direct_shutdown.changed().await;
+        });
+        if let Some(frp_listener) = frp_listener {
+            let tunnel = axum::serve(frp_listener, router.into_make_service_with_connect_info::<ClientPeer>())
+                .with_graceful_shutdown(async move { let _ = frp_shutdown.changed().await; });
+            let _ = tokio::join!(direct, tunnel);
+        } else {
+            let _ = direct.await;
+        }
     });
     let udp_state = shared.clone();
     let udp = tokio::spawn(async move {
@@ -179,6 +284,9 @@ pub async fn start(config: Config, dir: PathBuf) -> Result<Running, String> {
                 continue;
             }
             let path = request["path"].as_str().unwrap_or("/api/v1/health");
+            let (resource, _) = request_log::resource(&udp_state.config, path);
+            let _active = (path != "/api/v1/health").then(|| FetchGuard::new(&udp_state, peer,
+                request_log::redact_text(&resource, &udp_state.config.access_token)));
             let started = std::time::Instant::now();
             let (status, value) = if path == "/api/v1/health" {
                 (200, json!({"service":"question-bank-service","version":1}))
@@ -186,26 +294,25 @@ pub async fn start(config: Config, dir: PathBuf) -> Result<Running, String> {
                 udp_read(&udp_state, path, request["offset"].as_u64().unwrap_or(0)).await
             };
             let bytes = serde_json::to_vec(&value).unwrap_or_default();
-            if let Ok(sent) = socket.send_to(&bytes, peer).await {
-                udp_state.metrics.lock().unwrap().record(Record {
-                    time: now(),
-                    method: "UDP".into(),
-                    path: path.into(),
-                    status,
-                    upload: sent as u64,
-                    download: len as u64,
-                    peer: peer.to_string(),
-                    detail: Some(RequestDetail {
-                        protocol: "UDP".into(), direction: "upload".into(),
-                        duration_ms: started.elapsed().as_millis() as u64,
-                        resource: request_log::resource(&udp_state.config, path).0,
-                        request_body: request_log::preview(&buffer[..len], "application/json", &udp_state.config.access_token),
-                        response_body: request_log::preview(&bytes, "application/json", &udp_state.config.access_token),
-                        ..RequestDetail::default()
-                    }),
-                    ..Record::default()
-                });
-            }
+            let sent = socket.send_to(&bytes, peer).await.unwrap_or(0);
+            udp_state.metrics.lock().unwrap().record(Record {
+                time: now(),
+                method: "UDP".into(),
+                path: request_log::redact_text(path, &udp_state.config.access_token),
+                status,
+                upload: sent as u64,
+                download: len as u64,
+                peer: peer.to_string(),
+                detail: Some(RequestDetail {
+                    protocol: "UDP".into(), direction: "upload".into(),
+                    duration_ms: started.elapsed().as_millis() as u64,
+                    resource,
+                    request_body: request_log::preview(&buffer[..len], "application/json", &udp_state.config.access_token),
+                    response_body: request_log::preview(&bytes[..sent], "application/json", &udp_state.config.access_token),
+                    ..RequestDetail::default()
+                }),
+                ..Record::default()
+            });
         }
     });
     let flush_state = shared.clone();
@@ -308,9 +415,20 @@ fn bytes_response(status: u16, mime: &str, bytes: Vec<u8>) -> Response<Body> {
     response.extensions_mut().insert(preview);
     response
 }
+#[derive(Clone, Copy)]
+struct ClientPeer(SocketAddr);
+
+impl Connected<IncomingStream<'_, TcpListener>> for ClientPeer {
+    fn connect_info(stream: IncomingStream<'_, TcpListener>) -> Self { Self(*stream.remote_addr()) }
+}
+
+impl Connected<IncomingStream<'_, crate::frp_proxy::FrpListener>> for ClientPeer {
+    fn connect_info(stream: IncomingStream<'_, crate::frp_proxy::FrpListener>) -> Self { Self(*stream.remote_addr()) }
+}
+
 async fn handle(
     State(state): State<Arc<Shared>>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    ConnectInfo(ClientPeer(peer)): ConnectInfo<ClientPeer>,
     req: Request<Body>,
 ) -> Response<Body> {
     let started = std::time::Instant::now();
@@ -337,6 +455,9 @@ async fn handle(
         .unwrap_or(false);
     let watch = method == "GET" && path.starts_with("/api/v1/duty-shared/watch/");
     let permit = if watch { state.duty_watch_slots.try_acquire() } else { state.slots.try_acquire() };
+    detail.resource = request_log::redact_text(&detail.resource, secret);
+    let mut active = (authorized && permit.is_ok() && method == "GET" && !watch && path != "/api/v1/health")
+        .then(|| FetchGuard::new(&state, peer, detail.resource.clone()));
     let mut download = 0;
     let res = if method == "OPTIONS" {
         response(204, Value::Null)
@@ -365,11 +486,13 @@ async fn handle(
             Err(_) => response(408, json!({"error":"读取请求超时"})),
         }
     };
-    if watch && res.status().as_u16() == 204 {
+    drop(permit);
+    if download == 0 && res.body().is_end_stream() {
         return res;
     }
-    use axum::body::HttpBody;
-    let upload = res.body().size_hint().exact().or_else(|| res.headers().get("content-length").and_then(|v|v.to_str().ok()?.parse().ok())).unwrap_or(0);
+    if watch && authorized && res.status().is_success() {
+        active = Some(FetchGuard::new(&state, peer, detail.resource.clone()));
+    }
     detail.duration_ms = started.elapsed().as_millis() as u64;
     detail.response_headers = request_log::headers(res.headers(), secret);
     detail.response_body = (!path.starts_with("/api/v1/duty-shared/") && !path.starts_with("/api/v1/accounts")).then(|| res.extensions().get::<BodyPreview>())
@@ -377,20 +500,51 @@ async fn handle(
         kind: "binary".into(), text: "流式文件，内容不展开".into(), truncated: false,
     });
     detail.response_body.text = request_log::redact_text(&detail.response_body.text, secret);
-    state.metrics.lock().unwrap().record(Record {
-        time: now(),
+    let record = Record {
         method,
         path: request_log::redact_text(&path, secret),
         status: res.status().as_u16(),
-        upload,
         download,
         peer: peer.to_string(),
         detail: Some(detail),
         ..Record::default()
-    });
-    res
+    };
+    res.map(|body| Body::new(LoggedBody { body, state, record: Some(record), active }))
 }
 type ApiResult = Result<Response<Body>, (u16, String)>;
+
+pub async fn desk_request(
+    state: &Arc<Shared>, method: &str, path: &str, body: &[u8], account_token: Option<&str>,
+) -> Result<(u16, String), String> {
+    let reply = if body.len() > MAX_SYNC {
+        response(413, json!({"error":"请求体超过 16 MiB"}))
+    } else {
+        route(state, method, path, body, account_token).await
+            .unwrap_or_else(|(status, error)| response(status, json!({"error":error})))
+    };
+    let status = reply.status().as_u16();
+    let bytes = to_bytes(reply.into_body(), MAX_SYNC).await.map_err(|e| e.to_string())?;
+    Ok((status, String::from_utf8_lossy(&bytes).into_owned()))
+}
+fn published_duty(state: &Shared, id: &str, relative: &str) -> Result<(PathBuf, String), (u16, String)> {
+    let missing = || (404, "找不到发布排班表".into());
+    let mount = state.config.mounts.iter().find(|m| m.enabled && m.kind == "duty" && m.id == id)
+        .ok_or_else(missing)?;
+    let root = fs::canonicalize(&mount.path).map_err(|_| missing())?;
+    let file = safe_file(&mount.path, relative).map_err(|_| missing())?;
+    if !file.is_file() || !(is_duty_excel(&file) || ext(&file) == "json") {
+        return Err(missing());
+    }
+    let relative = file.strip_prefix(root).map_err(|_| missing())?.to_string_lossy().replace('\\', "/");
+    Ok((file, relative))
+}
+
+fn shared_duty_document(state: &Shared, id: &str, file: &Path, relative: &str) -> Result<PathBuf, (u16, String)> {
+    let key = format!("{:x}", Sha256::digest(format!("{id}/{relative}").as_bytes()));
+    let legacy = state.data_dir.join("duty-shared").join(format!("{key}.json"));
+    crate::duty_shared::beside_workbook(file, &legacy)
+}
+
 async fn shared_duty(
     state: &Arc<Shared>,
     method: &str,
@@ -409,17 +563,11 @@ async fn shared_duty(
         return Err((405, "共享标注仅支持 GET / PUT".into()));
     }
     let (id, relative) = resource.split_once('/').ok_or((404, "找不到发布排班表".into()))?;
-    let mount = state.config.mounts.iter().find(|m| m.enabled && m.kind == "duty" && m.id == id)
-        .ok_or((404, "找不到发布排班表".into()))?;
-    let root = fs::canonicalize(&mount.path).map_err(|_| (404, "找不到发布排班表".into()))?;
-    let file = safe_file(&mount.path, relative).map_err(|_| (404, "找不到发布排班表".into()))?;
-    if !file.is_file() || !(is_duty_excel(&file) || ext(&file) == "json") {
-        return Err((404, "找不到发布排班表".into()));
-    }
-    let relative = file.strip_prefix(root).map_err(|_| (404, "找不到发布排班表".into()))?;
-    let identity = format!("{id}/{}", relative.to_string_lossy().replace('\\', "/"));
-    let key = format!("{:x}", Sha256::digest(identity.as_bytes()));
-    let document = state.data_dir.join("duty-shared").join(format!("{key}.json"));
+    let (file, relative) = published_duty(state, id, relative)?;
+    let document = {
+        let _guard = state.duty_lock.lock().await;
+        shared_duty_document(state, id, &file, &relative)?
+    };
     if method == "PUT" {
         // member 的提交进入待审队列，由管理员逐条批复后才写入共享快照。
         if account.as_ref().is_some_and(|user| user.role != "admin") {
@@ -432,7 +580,7 @@ async fn shared_duty(
                 account: user.id,
                 account_name: user.username,
                 resource_id: id.to_owned(),
-                relative: relative.to_string_lossy().replace('\\', "/"),
+                relative,
                 changes,
                 target_revision: crate::duty_shared::read(&document)?.revision,
                 created_at: now(),
@@ -555,15 +703,19 @@ fn require_admin(account: Option<&crate::accounts::PublicUser>) -> Result<(), (u
 }
 
 /// 审批项附带共享快照里的当前值，供服务台展示差异。
-fn with_current(data_dir: &Path, items: Vec<crate::duty_approvals::Approval>) -> Value {
+fn with_current(state: &Shared, items: Vec<crate::duty_approvals::Approval>) -> Result<Value, (u16, String)> {
     let value = items.into_iter().map(|item| {
-        let key = format!("{:x}", Sha256::digest(format!("{}/{}", item.resource_id, item.relative).as_bytes()));
-        let snapshot = crate::duty_shared::read(&data_dir.join("duty-shared").join(format!("{key}.json")))
-            .unwrap_or_default();
+        let encoded_relative = encoded(Path::new(&item.relative));
+        let snapshot = match published_duty(state, &item.resource_id, &encoded_relative) {
+            Ok((file, relative)) => crate::duty_shared::read(
+                &shared_duty_document(state, &item.resource_id, &file, &relative)?)?,
+            Err((404, _)) => crate::duty_shared::Snapshot::default(),
+            Err(error) => return Err(error),
+        };
         let current: serde_json::Map<String, Value> = item.changes.keys()
             .map(|key| (key.clone(), snapshot.entries.get(key).map(|entry| entry.value.clone()).unwrap_or(Value::Null)))
             .collect();
-        json!({
+        Ok(json!({
             "id": item.id,
             "batchId": item.batch_id,
             "account": item.account,
@@ -575,9 +727,9 @@ fn with_current(data_dir: &Path, items: Vec<crate::duty_approvals::Approval>) ->
             "createdAt": item.created_at,
             "changes": item.changes,
             "current": current,
-        })
-    }).collect::<Vec<_>>();
-    json!({"items": value})
+        }))
+    }).collect::<Result<Vec<_>, _>>()?;
+    Ok(json!({"items": value}))
 }
 
 async fn approvals_route(
@@ -592,12 +744,14 @@ async fn approvals_route(
         ("GET", "/mine") => {
             let user = account.ok_or((401, "请先登录".into()))?;
             let items = crate::duty_approvals::mine(&dir, &user.id)?;
-            Ok(response(200, with_current(&dir, items)))
+            let _guard = state.duty_lock.lock().await;
+            Ok(response(200, with_current(state, items)?))
         }
         ("GET", "") => {
             require_admin(account)?;
             let items = crate::duty_approvals::list_all(&dir)?;
-            Ok(response(200, with_current(&dir, items)))
+            let _guard = state.duty_lock.lock().await;
+            Ok(response(200, with_current(state, items)?))
         }
         ("POST", rest) if rest.ends_with("/decide") => {
             require_admin(account)?;
@@ -616,11 +770,10 @@ async fn approvals_route(
                     skipped.push(key.clone());
                 }
             }
-            let key = format!("{:x}", Sha256::digest(
-                format!("{}/{}", approval.resource_id, approval.relative).as_bytes()));
-            let document = dir.join("duty-shared").join(format!("{key}.json"));
             let batch_id = format!("approve-{}", approval.id);
             let _guard = state.duty_lock.lock().await;
+            let (file, relative) = published_duty(state, &approval.resource_id, &encoded(Path::new(&approval.relative)))?;
+            let document = shared_duty_document(state, &approval.resource_id, &file, &relative)?;
             let accepted_for_apply = accepted.clone();
             let batch_for_apply = batch_id.clone();
             let (status, snapshot, changed) = tokio::task::spawn_blocking(move || {
@@ -861,8 +1014,9 @@ pub fn safe_file(root: &str, encoded: &str) -> Result<PathBuf, String> {
     }
     let root = fs::canonicalize(root).map_err(|e| e.to_string())?;
     let file = fs::canonicalize(root.join(p)).map_err(|e| e.to_string())?;
-    if !file.starts_with(&root) {
-        return Err("路径超出发布目录".into());
+    let relative = file.strip_prefix(&root).map_err(|_| "路径超出发布目录")?;
+    if relative.components().any(|component| component.as_os_str().to_string_lossy().starts_with('.')) {
+        return Err("禁止访问此路径".into());
     }
     Ok(file)
 }
@@ -1067,6 +1221,10 @@ mod tests {
             kind: "duty".into(), enabled: true,
         }];
         let data = dir.join("state");
+        let legacy_key = format!("{:x}", Sha256::digest("duty/排班表.xlsx".as_bytes()));
+        let legacy = data.join("duty-shared").join(format!("{legacy_key}.json"));
+        write_json(&legacy, &json!({"revision":0,"entries":{},"recent":["already-applied"]})).unwrap();
+        let sidecar = published.join(".排班表.xlsx.annotations.json");
         let service = start(config.clone(), data.clone()).await.unwrap();
         let host = format!("http://127.0.0.1:{}", config.port);
         let resource = format!("duty/{}", encoded(Path::new("排班表.xlsx")));
@@ -1081,6 +1239,9 @@ mod tests {
             serde_json::from_slice::<Value>(&bytes).unwrap()
         };
         assert_eq!(get().await, json!({"revision":0,"entries":{}}));
+        assert_eq!(read_json::<Value>(&sidecar).unwrap()["recent"][0], "already-applied");
+        let private_url = format!("{host}{}", file_url("duty", Path::new(".排班表.xlsx.annotations.json")));
+        assert!(!a.get(private_url).bearer_auth(token).send().await.unwrap().status().is_success());
         let wait = tokio::spawn({
             let token = token.clone();
             async move { b.get(watch).bearer_auth(token).send().await.unwrap() }
@@ -1119,6 +1280,8 @@ mod tests {
         assert_eq!(put(deletion).await.unwrap().status(), 200);
         let latest = get().await;
         assert_eq!(latest["revision"], 3);
+        assert_eq!(read_json::<Value>(&sidecar).unwrap()["revision"], 3);
+        assert_eq!(read_json::<Value>(&legacy).unwrap()["revision"], 0);
         assert!(latest["entries"]["drill/2026-11-28/C"]["value"].is_null());
         assert_eq!(fs::read(&file).unwrap(), reference);
         service.stop().await.unwrap();
@@ -1246,6 +1409,97 @@ mod tests {
         assert_eq!(m.days[0].requests, 2);
     }
 
+    #[tokio::test]
+    async fn traffic_tracks_external_body_bytes_and_active_fetch_lifetime() {
+        use tokio::io::AsyncWriteExt;
+        let dir = std::env::temp_dir().join(format!("traffic-active-{}", uuid::Uuid::new_v4()));
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let config = Config { port, ..Config::default() };
+        let token = config.access_token.clone();
+        let running = start(config, dir.clone()).await.unwrap();
+        let state = &running.shared;
+        let (status, _) = desk_request(state, "GET", "/api/v1/duty-approvals", b"", None).await.unwrap();
+        assert!(matches!(status, 401 | 403));
+        assert_eq!(state.metrics.lock().unwrap().requests, 0);
+        let (status, _) = request(port, "OPTIONS", "/api/v1/health", &token, Value::Null).await;
+        assert_eq!(status, 204);
+        assert_eq!(state.metrics.lock().unwrap().requests, 0);
+        let (status, value) = request(port, "GET", "/api/v1/health", &token, Value::Null).await;
+        assert_eq!(status, 200);
+        assert_eq!(state.metrics.lock().unwrap().upload, value.to_string().len() as u64);
+
+        let (mut source, incoming) = tokio::io::duplex(32);
+        let mut body = LoggedBody {
+            body: Body::from_stream(tokio_util::io::ReaderStream::new(incoming)),
+            state: state.clone(),
+            record: Some(Record { method: "GET".into(), ..Record::default() }),
+            active: Some(FetchGuard::new(state, "[::ffff:127.0.0.1]:4321".parse().unwrap(), "测试文件".into())),
+        };
+        assert_eq!(state.active_fetches()[0].ip.to_string(), "127.0.0.1");
+        source.write_all(b"123").await.unwrap();
+        let frame = std::future::poll_fn(|cx| Pin::new(&mut body).poll_frame(cx)).await.unwrap().unwrap();
+        assert_eq!(frame.data_ref().unwrap().len(), 3);
+        assert_eq!(state.active_fetches().len(), 1);
+        drop(body); // 模拟客户端中断，还有未发送的文件内容。
+        assert!(state.active_fetches().is_empty());
+        assert_eq!(state.metrics.lock().unwrap().records.last().unwrap().upload, 3);
+        running.stop().await.unwrap();
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn frp_listener_uses_reported_peer_and_preserves_direct_http() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let dir = std::env::temp_dir().join(format!("frp-real-ip-{}", uuid::Uuid::new_v4()));
+        let direct = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let proxy = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = direct.local_addr().unwrap().port();
+        let frp_port = proxy.local_addr().unwrap().port();
+        drop((direct, proxy));
+        let config = Config { port, frp_proxy_port: Some(frp_port), ..Config::default() };
+        let token = config.access_token.clone();
+        let running = start(config, dir.clone()).await.unwrap();
+        let request = format!("GET /api/v1/health HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {token}\r\nX-Forwarded-For: 192.0.2.222\r\nConnection: close\r\n\r\n");
+
+        let mut direct = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        direct.write_all(request.as_bytes()).await.unwrap();
+        let mut reply = Vec::new();
+        direct.read_to_end(&mut reply).await.unwrap();
+        assert!(reply.starts_with(b"HTTP/1.1 200"));
+
+        for (family, source, destination, expected) in [
+            (0x11, vec![192, 0, 2, 8], vec![192, 0, 2, 10], "192.0.2.8:12345"),
+            (0x21, "2001:db8::8".parse::<std::net::Ipv6Addr>().unwrap().octets().to_vec(),
+                "2001:db8::10".parse::<std::net::Ipv6Addr>().unwrap().octets().to_vec(), "[2001:db8::8]:12345"),
+        ] {
+            let mut tunneled = tokio::net::TcpStream::connect(("127.0.0.1", frp_port)).await.unwrap();
+            let mut prefix = b"\r\n\r\n\0\r\nQUIT\n".to_vec();
+            prefix.extend([0x21, family, 0, (source.len() + destination.len() + 4) as u8]);
+            prefix.extend(source);
+            prefix.extend(destination);
+            prefix.extend([0x30, 0x39, 0x46, 0xA1]);
+            tunneled.write_all(&prefix[..8]).await.unwrap();
+            tunneled.write_all(&prefix[8..]).await.unwrap();
+            tunneled.write_all(request.as_bytes()).await.unwrap();
+            reply.clear();
+            tunneled.read_to_end(&mut reply).await.unwrap();
+            assert!(reply.starts_with(b"HTTP/1.1 200"));
+            assert_eq!(running.shared.metrics.lock().unwrap().records.last().unwrap().peer, expected);
+        }
+        let mut missing = tokio::net::TcpStream::connect(("127.0.0.1", frp_port)).await.unwrap();
+        missing.write_all(request.as_bytes()).await.unwrap();
+        reply.clear();
+        let _ = missing.read_to_end(&mut reply).await;
+        assert!(reply.is_empty());
+        {
+            let metrics = running.shared.metrics.lock().unwrap();
+            assert_eq!(metrics.records.len(), 3);
+            assert!(metrics.records[0].peer.starts_with("127.0.0.1:"));
+        }
+        running.stop().await.unwrap();
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     async fn request(
         port: u16,
         method: &str,
@@ -1272,7 +1526,7 @@ mod tests {
         (code, serde_json::from_str(body).unwrap_or(json!(body)))
     }
     #[tokio::test]
-    async fn request_details_include_file_json_errors_options_and_survive_restart() {
+    async fn request_details_include_file_json_errors_and_survive_restart() {
         let dir = std::env::temp_dir().join(format!("request-detail-test-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("排班表.xlsx"), b"PK\x03\x04file-bytes").unwrap();
@@ -1298,7 +1552,8 @@ mod tests {
         assert_eq!(client.get(format!("{base}/api/v1/health")).send().await.unwrap().status(),401);
         assert_eq!(client.request(reqwest::Method::OPTIONS, format!("{base}/api/v1/health")).send().await.unwrap().status(),204);
         let records = running.shared.metrics.lock().unwrap().records.clone();
-        assert_eq!(records.len(),4);
+        assert_eq!(records.len(),3);
+        assert!(records.iter().all(|r| r.method != "OPTIONS"));
         assert!(records.iter().all(|r| !r.id.is_empty() && r.has_detail));
         let file = records[0].detail.as_ref().unwrap();
         assert!(file.resource.contains("排班表.xlsx") && file.local_path.as_ref().unwrap().ends_with("排班表.xlsx"));

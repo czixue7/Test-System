@@ -103,7 +103,35 @@ try {
   await waitUntil(() => displayed(rightId).drills?.every(item => item.date !== day) === true);
   assert.deepEqual(raw(leftId).drills, referenceDrills);
   assert.deepEqual(raw(rightId).drills, referenceDrills);
-  console.log('✓ 共享排班：两端订阅、并发冲突、离线暂存、幂等重试、删除标注及保留参考表');
+  await waitUntil(() => raw(leftId).sharedAnnotations?.pending.length === 0);
+
+  stop();
+  for (const resolve of waiters) resolve(new Response(null, { status: 204 }));
+  waiters.clear();
+  store.updateDuty(rightId, { drills: [drill(day, '服务恢复后重提')] });
+  assert.equal(raw(rightId).sharedAnnotations?.pending.length, 1);
+  assert.notEqual(raw(rightId).sharedAnnotations?.pending[0].changes[`drill/${day}/C`].expected, null);
+  snapshot = { revision: 0, entries: {} };
+  accepted.clear();
+  stop = startSharedDutySync();
+  await waitUntil(() => raw(rightId).sharedAnnotations?.pending.length === 0
+    && displayed(leftId).drills?.some(item => item.name === '服务恢复后重提') === true);
+  assert.equal(snapshot.revision, 1);
+  assert.equal(raw(rightId).sourceSha, 'a'.repeat(64));
+
+  stop();
+  for (const resolve of waiters) resolve(new Response(null, { status: 204 }));
+  waiters.clear();
+  store.updateDuty(rightId, { drills: [drill(day, '本机离线修改')] });
+  snapshot = { revision: 0, entries: {
+    [`drill/${day}/C`]: { version: 'different', value: [drill(day, '服务端有不同的标注')] },
+  } };
+  accepted.clear();
+  stop = startSharedDutySync();
+  await waitUntil(() => raw(rightId).sharedAnnotations?.conflict === true);
+  assert.equal(raw(rightId).sharedAnnotations?.pending.length, 1);
+  assert.equal(displayed(leftId).drills?.[0]?.name, '服务端有不同的标注');
+  console.log('✓ 共享排班：同一来源版本回退可重提，保留离线标注和真实冲突');
 } finally {
   stop();
   for (const resolve of waiters) resolve(new Response(null, { status: 204 }));

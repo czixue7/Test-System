@@ -25,6 +25,7 @@ pub struct Mount {
 pub struct Config {
     pub host: String,
     pub port: u16,
+    pub frp_proxy_port: Option<u16>,
     pub access_token: String,
     pub theme: String,
     pub mounts: Vec<Mount>,
@@ -36,6 +37,7 @@ impl Default for Config {
         Self {
             host: "127.0.0.1".into(),
             port: 18080,
+            frp_proxy_port: None,
             access_token: uuid::Uuid::new_v4().to_string(),
             theme: "system".into(),
             mounts: vec![],
@@ -51,6 +53,9 @@ impl Config {
             .map_err(|_| "监听地址必须是 IP 地址")?;
         if self.port == 0 || self.access_token.len() < 16 {
             return Err("端口不能为 0，访问密钥至少 16 个字符".into());
+        }
+        if self.frp_proxy_port.is_some_and(|port| port == 0 || port == self.port) {
+            return Err("FRP 真实 IP 端口必须大于 0，且与本地服务端口不同".into());
         }
         let mut ids = std::collections::HashSet::new();
         for m in &self.mounts {
