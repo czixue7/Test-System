@@ -4,7 +4,7 @@ export const dutyLeaderLabel = (role: DutyRoleAssignment) => role.leaderLabel?.t
 // 展示时去掉「副岗位」前缀，历史已保存的数据也能显示为 (左)柴发+一层 这类短名称。
 export const postLabel = (name: string) => (name || '').replace(/^副岗位\s*/, '').trim();
 
-// 标签类型只由标签名决定：「保洁(x/4)」单列一类，做表 / 休息 之外都算巡检区域。
+// 标签类型只由标签名决定：「保洁(x/n)」单列一类，做表 / 休息 之外都算巡检区域。
 export const dutyPostKind = (name: string): DutyRolePostKind => {
   const label = postLabel(name);
   if (label === '做表') return 'report';

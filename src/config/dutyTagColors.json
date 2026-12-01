@@ -4,7 +4,7 @@
     "neutral": { "color": "#334155", "border": "#e2e8f0", "background": "#ffffff" },
     "leader": { "color": "#4338ca", "border": "#c7d2fe", "background": "#eef2ff" },
     "patrol": { "color": "#7e22ce", "border": "#e9d5ff", "background": "#faf5ff" },
-    "cleaning": { "color": "#c2410c", "border": "#fdba74", "background": "#fff7ed" },
+    "cleaning": { "color": "#a9663c", "border": "#e3c7b4", "background": "#fbf5f1" },
     "report": { "color": "#0f766e", "border": "#99f6e4", "background": "#f0fdfa" },
     "rest": { "color": "#5b6472", "border": "#cbd5e1", "background": "#eef1f5" },
     "cross": { "color": "#92400e", "border": "#fbbf24", "background": "#fffbeb" }
@@ -13,7 +13,7 @@
     "neutral": { "color": "#edf4ff", "border": "#49648e", "background": "#293f63" },
     "leader": { "color": "#dbeafe", "border": "#60a5fa", "background": "#28518a" },
     "patrol": { "color": "#eee2ff", "border": "#a784d1", "background": "#443967" },
-    "cleaning": { "color": "#fed7aa", "border": "#fb923c", "background": "#42231a" },
+    "cleaning": { "color": "#e6c3a8", "border": "#7d5a44", "background": "#372b24" },
     "report": { "color": "#ccfbf1", "border": "#5eead4", "background": "#1f4a4a" },
     "rest": { "color": "#aebfd9", "border": "#405676", "background": "#21314e" },
     "cross": { "color": "#ffe1a6", "border": "#b99559", "background": "#53432d" }

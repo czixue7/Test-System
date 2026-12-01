@@ -25,7 +25,7 @@ const RESERVED_HEADERS = new Set([
 // 旧主岗位列：不再算作标签（巡检只保留区域列）
 const LEGACY_MAIN_POSTS = new Set(['配电', '柴发', '暖通下', '暖通上', '暖通①', '暖通②']);
 
-// 表头 → 标签类型；做表 / 休息 / 保洁(x/4) 之外都算巡检区域
+// 表头 → 标签类型；做表 / 休息 / 保洁(x/n) 之外都算巡检区域
 function headerKind(name: string): DutyRolePostKind {
   return dutyPostKind(name);
 }

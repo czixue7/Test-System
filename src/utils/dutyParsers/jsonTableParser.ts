@@ -10,7 +10,7 @@
  *   - 全年：与 Excel 一致，按已有班次推算 1-12 月并延续岗位划分
  */
 import {
-  DutyDrill, DutyRoleAssignment, DutyRolePost, DutySchedule, DutyShift, DutyWeekDrill, JsonDutyScheduleData,
+  DutyDrill, DutyRoleAssignment, DutyRolePost, DutySchedule, DutyShift, DutyTagColors, DutyWeekDrill, JsonDutyScheduleData,
 } from '../../types';
 import { DutyParseResult } from './types';
 import { formatDateStr, mapShiftTextToType } from './shared';
@@ -64,7 +64,7 @@ function normalizeRoles(raw: JsonDutyScheduleData['roles'], defaultYear: number)
       const name = String(post?.name ?? '').trim();
       const person = String(post?.person ?? '').trim();
       if (!name || !person) return [];
-      // 名称决定标签类型；旧数据里的 kind 可能把「保洁(x/4)」笼统写成 patrol，统一按名称重新识别。
+      // 名称决定标签类型；旧数据里的 kind 可能把「保洁(x/n)」笼统写成 patrol，统一按名称重新识别。
       return [{ name, person, kind: dutyPostKind(name) }];
     });
     const leader = String(r.leader ?? '').trim() || undefined;
@@ -89,6 +89,28 @@ function normalizeDrills(raw: JsonDutyScheduleData['drills'], defaultYear: numbe
     if (!date || !name) return [];
     return [{ date, group: String(d?.group ?? '').trim(), name }];
   });
+}
+
+/** 校验并清洗表格自带的标签配色：只保留合法的十六进制颜色 */
+function normalizeTagColors(raw?: DutyTagColors): DutyTagColors | undefined {
+  const hex = /^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
+  const clean = (group?: Record<string, { color?: string; border?: string; background?: string }>) => {
+    if (!group || typeof group !== 'object') return undefined;
+    const out: Record<string, { color: string; border: string; background: string }> = {};
+    for (const [key, value] of Object.entries(group)) {
+      if (!value || typeof value !== 'object') continue;
+      const color = String(value.color ?? '').trim();
+      const border = String(value.border ?? '').trim();
+      const background = String(value.background ?? '').trim();
+      if (!hex.test(color) || !hex.test(border) || !hex.test(background)) continue;
+      out[key] = { color, border, background };
+    }
+    return Object.keys(out).length > 0 ? out : undefined;
+  };
+  const light = clean(raw?.light);
+  const dark = clean(raw?.dark);
+  if (!light && !dark) return undefined;
+  return { ...(light ? { light } : {}), ...(dark ? { dark } : {}) };
 }
 
 function normalizeWeekDrills(raw?: DutyWeekDrill[]): DutyWeekDrill[] {
@@ -162,6 +184,8 @@ export function parseJsonDutyData(
     drills: drills.length > 0 ? drills : undefined,
     weekDrills: weekDrills.length > 0 ? weekDrills : undefined,
     roles: roles.length > 0 ? roles : undefined,
+    // 表格自带的标签配色原样带上；未配置时保持 undefined，由软件内置配色兜底
+    tagColors: normalizeTagColors(data.tagColors),
   };
 
   return {

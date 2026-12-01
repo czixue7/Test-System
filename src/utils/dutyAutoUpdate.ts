@@ -10,7 +10,7 @@ import { dutyWithSharedAnnotations, preserveSharedAnnotations, sharedDutyReferen
 import { DUTY_PARSER_VERSION } from './dutyParsers/types';
 
 type PublishedDuty = Omit<DutySchedule, 'id' | 'createdAt' | 'updatedAt'>;
-type DutyContent = Pick<DutySchedule, 'name' | 'description' | 'shifts' | 'drills' | 'roles' | 'weekDrills'>;
+type DutyContent = Pick<DutySchedule, 'name' | 'description' | 'shifts' | 'drills' | 'roles' | 'weekDrills' | 'tagColors'>;
 
 const drillKey = (item: DutyDrill) => `${item.date}|${item.group}`;
 const roleKey = (item: DutyRoleAssignment) => `${item.date}|${item.group}|${item.shiftType || ''}`;
@@ -82,6 +82,8 @@ export function sameDutyContent(
     drills: value.drills ?? [],
     weekDrills: value.weekDrills ?? [],
     roles: value.roles ?? [],
+    // 配色随表下发：表里改了颜色也要算作内容变化，才能自动生效
+    tagColors: value.tagColors ?? null,
   });
   return snapshot(local) === snapshot(next);
 }
@@ -100,7 +102,9 @@ export function mergePublishedDuty(local: DutySchedule, published: PublishedDuty
     shifts: published.shifts,
     drills: drills?.length ? drills : undefined,
     weekDrills: published.weekDrills?.length ? published.weekDrills : undefined,
-    roles: roles?.length ? roles : undefined
+    roles: roles?.length ? roles : undefined,
+    // 配色跟着表走：更新后使用新表下发的配色
+    tagColors: published.tagColors
   };
 }
 

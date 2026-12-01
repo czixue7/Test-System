@@ -20,6 +20,7 @@ import { assertSourceAvailable } from '../utils/dataSourceRequest';
 import { parseDutyExcelFile, parseJsonDutyText, isRestShiftText, DutyParseResult } from '../utils/dutyParsers';
 import { generateDutyForecast } from '../utils/dutyForecast';
 import { dutyWithSharedAnnotations, preserveSharedAnnotations, sharedDutyReference } from '../utils/sharedDutyAnnotations';
+import { applyDutyTagColors } from '../utils/dutyTagColors';
 
 const STORAGE_KEY_CURRENT_DUTY = 'current-duty-id';
 
@@ -366,6 +367,11 @@ const DutySchedule: React.FC = () => {
   const sharedReference = sharedDutyReference(storedDuty?.sourceFilename);
   const shared = storedDuty?.sharedAnnotations;
   const currentDuty = useMemo(() => storedDuty && dutyWithSharedAnnotations(storedDuty), [storedDuty]);
+
+  // 标签配色跟随当前值班表：表里配了 tagColors 就用表里的，没配则用软件内置默认值
+  useEffect(() => {
+    applyDutyTagColors(storedDuty?.tagColors);
+  }, [storedDuty?.tagColors]);
   const editDrills = useMemo(() => (editBasis?.drills ?? []).filter(item => item.date === longPressDate), [editBasis, longPressDate]);
   const editRoles = useMemo(() => normalizeRolePersonOrder(editBasis?.roles ?? []).filter(item => item.date === longPressDate), [editBasis, longPressDate]);
   const todayStr = formatDate(now);

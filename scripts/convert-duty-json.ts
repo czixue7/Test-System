@@ -75,6 +75,8 @@ const toJsonData = (schedule: Omit<DutySchedule, 'id' | 'createdAt' | 'updatedAt
     notes: shift.notes,
     group: shift.group,
   })),
+  // 配色由表自己携带，Excel 里没有这部分，重新转换时沿用旧文件里的定义
+  tagColors: schedule.tagColors,
   drills: schedule.drills,
   weekDrills: schedule.weekDrills,
   roles: schedule.roles,
@@ -120,7 +122,11 @@ async function main() {
     console.log(`跳过演练场景表（不存在或缺「${DRILL_SCHEDULE_SHEET}」表）: ${scenarioFile}`);
   }
 
-  const merged = { ...schedule, drills };
+  // Excel 里没有配色定义：沿用已有 JSON 里手工维护的 tagColors，避免重新转换时丢色
+  const previous = existsSync(target)
+    ? (JSON.parse(await readFile(target, 'utf8')) as JsonDutyScheduleData).tagColors
+    : undefined;
+  const merged = { ...schedule, drills, tagColors: previous };
   const data = toJsonData(merged);
   const json = `${JSON.stringify(data, null, 2)}\n`;
   await writeFile(target, json, 'utf8');

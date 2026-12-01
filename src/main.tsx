@@ -12,7 +12,7 @@ import { useThemeStore } from './store/themeStore';
 import { applyDutyTagColors } from './utils/dutyTagColors';
 import { initVConsoleOnStartup } from './utils/vconsoleManager';
 
-// 岗位标签配色来自 src/config/dutyTagColors.json，渲染前注入成 CSS 变量
+// 渲染前先注入内置配色；打开值班表后由表里下发的 tagColors 覆盖
 applyDutyTagColors();
 
 // 初始化副作用：都不允许因为异常而阻断应用启动

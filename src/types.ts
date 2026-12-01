@@ -275,12 +275,27 @@ export interface SharedDutyState {
   error?: string;
 }
 
+/** 岗位标签的一组颜色：文字、边框、底色 */
+export interface DutyTagColorValue {
+  color: string;
+  border: string;
+  background: string;
+}
+
+/** 岗位标签配色，随值班表 JSON 一起下发；缺省时用软件内置的一份 */
+export interface DutyTagColors {
+  light?: Record<string, DutyTagColorValue>;
+  dark?: Record<string, DutyTagColorValue>;
+}
+
 // 一份值班表（可包含多天、多班次）
 export interface DutySchedule {
   id: string;
   name: string;
   description?: string;
   shifts: DutyShift[];
+  /** 表格自带的岗位标签配色，优先于软件内置配色 */
+  tagColors?: DutyTagColors;
   drills?: DutyDrill[];   // 演练抽检计划（日期+班组→演练名称）
   weekDrills?: DutyWeekDrill[]; // 年度计划展开的周演练（每周 1-2 项，不区分班组）
   roles?: DutyRoleAssignment[]; // 岗位划分（日期+班组→岗位→人员）
@@ -331,6 +346,8 @@ export interface JsonDutyScheduleData {
   name: string;
   description?: string;
   shifts: JsonDutyShiftData[];
+  /** 岗位标签配色，随表下发 */
+  tagColors?: DutyTagColors;
   drills?: DutyDrill[];
   weekDrills?: DutyWeekDrill[];
   roles?: DutyRoleAssignment[];
