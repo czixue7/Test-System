@@ -24,6 +24,7 @@ const Import = lazy(() => import('./pages/Import'));
 const DownloadBanks = lazy(() => import('./pages/DownloadBanks'));
 const ManageBanks = lazy(() => import('./pages/ManageBanks'));
 const DutySchedule = lazy(() => import('./pages/DutySchedule'));
+const DutyApprovals = lazy(() => import('./pages/DutyApprovals'));
 const KnowledgeBase = lazy(() => import('./pages/KnowledgeBase'));
 const KnowledgeItemView = lazy(() => import('./pages/KnowledgeItemView'));
 const PreDrill = lazy(() => import('./pages/PreDrill'));
@@ -165,6 +166,7 @@ const App: React.FC = () => {
             <Route path="/download-banks" element={<DownloadBanks />} />
             <Route path="/manage-banks" element={<ManageBanks />} />
             <Route path="/duty" element={<DutySchedule />} />
+            <Route path="/duty-approvals" element={<DutyApprovals />} />
             <Route path="/placeholder" element={<KnowledgeBase />} />
             <Route path="/knowledge-item/:id" element={<KnowledgeItemView />} />
             <Route path="/pre-drill" element={<PreDrill />} />

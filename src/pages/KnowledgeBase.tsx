@@ -7,6 +7,7 @@ import { useToast } from '../hooks/useToast';
 import { useKnowledgeStore } from '../store/knowledgeStore';
 import { useKnowledgeSummaryStore } from '../store/knowledgeSummaryStore';
 import { useQuestionBankStore } from '../store/questionBankStore';
+import { useDataSourceStore } from '../store/dataSourceStore';
 import { useChatStore } from '../store/chatStore';
 import { parseKnowledgeFile } from '../utils/knowledgeParser';
 import { searchKnowledgeAI, classifyContentWithAI } from '../utils/knowledgeAI';
@@ -197,6 +198,8 @@ const KnowledgeBase: React.FC = () => {
   const { showSuccess, showError } = useToast();
   const { items, categories, loadItems, importItems, addItem, updateItem, deleteItem, addCategory, deleteCategory } = useKnowledgeStore();
   const { loadBanks: loadQuestionBanks } = useQuestionBankStore();
+  // 修改审批入口只给登录的管理员看，未登录或普通成员保持默认的四个 tab。
+  const isAdmin = useDataSourceStore((s) => s.account?.role === 'admin');
   const conversations = useChatStore((s) => s.conversations);
   const activeConversationId = useChatStore((s) => s.activeConversationId);
   const { createConversation, deleteConversation, switchConversation, addMessage, updateMessage } = useChatStore();
@@ -1336,6 +1339,12 @@ const KnowledgeBase: React.FC = () => {
             <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" /></svg>
             <span className="text-xs mt-0.5">值班表</span>
           </button>
+          {isAdmin && (
+            <button onClick={() => navigate('/duty-approvals')} className="flex flex-col items-center py-1 px-4 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200">
+              <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
+              <span className="text-xs mt-0.5">审批</span>
+            </button>
+          )}
           <button className="flex flex-col items-center py-1 px-4 text-blue-600 dark:text-blue-400">
             <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2 3h6a4 4 0 014 4v14a3 3 0 00-3-3H2z" /><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M22 3h-6a4 4 0 00-4 4v14a3 3 0 013-3h7z" /></svg>
             <span className="text-xs mt-0.5 font-medium">知识库</span>

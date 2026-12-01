@@ -612,16 +612,19 @@ async fn shared_duty(
         shared_duty_document(state, id, &file, &relative)?
     };
     if method == "PUT" {
-        // member 的提交进入待审队列，由管理员逐条批复后才写入共享快照。
-        if account.as_ref().is_some_and(|user| user.role != "admin") {
+        // 只有管理员直接写入；普通成员和未登录用户都进入待审队列，由管理员逐条批复。
+        if !account.as_ref().is_some_and(|user| user.role == "admin") {
             let (batch_id, changes) = crate::duty_shared::parse(body)?;
-            let user = account.unwrap();
+            let (account_id, account_name) = account
+                .as_ref()
+                .map(|user| (user.id.clone(), user.username.clone()))
+                .unwrap_or_default();
             let dir = state.data_dir.clone();
             let approval = crate::duty_approvals::Approval {
                 id: uuid::Uuid::new_v4().to_string(),
                 batch_id,
-                account: user.id,
-                account_name: user.username,
+                account: account_id,
+                account_name,
                 resource_id: id.to_owned(),
                 relative,
                 changes,
@@ -1303,8 +1306,15 @@ mod tests {
             "expected":null,"value":[{"date":"2026-11-28","group":"C","name":"夜班演练"},
                 {"date":"2026-11-28","group":"C","name":"第二项演练"}]
         }}});
+        // 匿名提交现在只入队，直接写入需要管理员账号。
+        let login: Value = serde_json::from_slice(&a.post(format!("{host}/api/v1/accounts/login"))
+            .bearer_auth(token).header("content-type", "application/json")
+            .body(json!({"username":"admin","password":"admin"}).to_string())
+            .send().await.unwrap().bytes().await.unwrap()).unwrap();
+        let admin_token = login["token"].as_str().unwrap().to_owned();
         let put = |input: Value| {
             a.put(&sheet).bearer_auth(token).header("content-type", "application/json")
+                .header("X-Account-Token", &admin_token)
                 .body(input.to_string()).send()
         };
         assert_eq!(put(first.clone()).await.unwrap().status(), 200);
@@ -2044,6 +2054,25 @@ mod tests {
         assert_eq!(status, 200);
         assert_eq!(decided["revision"], 2);
         assert_eq!(get().await["entries"]["role/2026-11-29/C/night"]["value"]["posts"][0]["person"], "钱进");
+
+        // 未登录也能提交：同样只入队，不改共享快照，审批项没有账号名。
+        assert_eq!(put(None).await.unwrap().status(), 202);
+        assert_eq!(get().await["revision"], 2);
+        let (_, anonymous) = read(client.get(format!("{base}/api/v1/duty-approvals"))
+            .bearer_auth(&config.access_token).header("X-Account-Token", &admin_token)
+            .send().await.unwrap()).await;
+        assert_eq!(anonymous["items"].as_array().unwrap().len(), 1);
+        assert_eq!(anonymous["items"][0]["accountName"], "");
+        // 驳回即不通过任何条目，审批项直接移除，共享快照不变。
+        let anonymous_id = anonymous["items"][0]["id"].as_str().unwrap();
+        let (status, rejected) = read(client.post(format!("{base}/api/v1/duty-approvals/{anonymous_id}/decide"))
+            .bearer_auth(&config.access_token).header("X-Account-Token", &admin_token)
+            .header("Content-Type", "application/json")
+            .body(json!({"approve":[]}).to_string())
+            .send().await.unwrap()).await;
+        assert_eq!(status, 200);
+        assert_eq!(rejected["skipped"].as_array().unwrap().len(), 1);
+        assert_eq!(get().await["revision"], 2);
 
         service.stop().await.unwrap();
         fs::remove_dir_all(dir).unwrap();

@@ -189,11 +189,21 @@ export const useDutyScheduleStore = create<DutyScheduleState>()(
           const nextSnapshot = replace ? snapshot : shared.snapshot;
           const rollback = replace && shared.snapshot && snapshot.revision <= shared.snapshot.revision;
           const rebased = rollback ? rebaseDutyAfterRollback(shared, snapshot) : shared.pending;
+          // 管理员批复时用 `approve-{审批单 ID}` 作为版本号写入，据此丢弃已批复的批次。
+          // 未登录提交查不到待审队列，只能靠这种方式撤销「待通过」提示；
+          // 批复即整单结束，未通过的条目按管理员驳回处理，不再保留。
+          let decided = rebased;
+          if (rebased.some((item) => item.submitted)) {
+            const settled = rebased.filter((item) => !item.submitted
+              || !Object.keys(item.changes).some((key) =>
+                snapshot.entries[key]?.version === `approve-${item.submitted}`));
+            if (settled.length !== rebased.length) decided = settled;
+          }
           // 按批次 id 移除，而不是假定提交的一定是第一项：前面可能已有提交待审的批次。
-          const finished = batch ? shared.pending.find((item) => item.id === batch.id) : undefined;
+          const finished = batch ? decided.find((item) => item.id === batch.id) : undefined;
           const pending = finished && !batch!.conflict
-            ? rebased.filter((item) => item.id !== batch!.id)
-            : rebased;
+            ? decided.filter((item) => item.id !== batch!.id)
+            : decided;
           const conflict = finished ? batch!.conflict : rollback ? false : shared.conflict;
           if (current && nextSnapshot === shared.snapshot && pending === shared.pending && conflict === shared.conflict && !shared.error) return current;
           return { snapshot: nextSnapshot, pending, conflict };

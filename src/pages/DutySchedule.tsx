@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useBackNavigation } from '../hooks/useBackNavigation';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useDutyScheduleStore } from '../store/dutyScheduleStore';
+import { useDataSourceStore } from '../store/dataSourceStore';
 import { DutyShift, DutyShiftType, DutyRoleAssignment, DutyDrill, DutySchedule as DutyScheduleData } from '../types';
 import { useSafeArea } from '../hooks/useSafeArea';
 import { useToast } from '../hooks/useToast';
@@ -146,6 +147,8 @@ const DutySchedule: React.FC = () => {
   const { showSuccess, showError, showInfo } = useToast();
   const { duties, loadDuties, importDuty, importDutyWithSha, updateDuty, applyRemoteDuty, deleteDuty, resolveSharedDutyConflict } = useDutyScheduleStore();
   const isLoaded = useDutyScheduleStore((s) => s.isLoaded);
+  // 修改审批入口只给登录的管理员看，未登录或普通成员保持默认的四个 tab。
+  const isAdmin = useDataSourceStore((s) => s.account?.role === 'admin');
 
   // 直接以 localStorage 记忆的当前值班表 id 初始化（而非挂载后再异步 set），
   // 这样首帧就能命中数据，避免每次切回值班表 tab 先渲染一帧「空态」再跳变到完整布局的闪动
@@ -1309,6 +1312,12 @@ const DutySchedule: React.FC = () => {
             <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" /></svg>
             <span className="text-xs mt-0.5 font-medium">值班表</span>
           </button>
+          {isAdmin && (
+            <button onClick={() => navigate('/duty-approvals')} className="flex flex-col items-center py-1 px-4 text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200">
+              <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
+              <span className="text-xs mt-0.5">审批</span>
+            </button>
+          )}
           <button onClick={() => navigate('/placeholder')} className="flex flex-col items-center py-1 px-4 text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200">
             <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2 3h6a4 4 0 014 4v14a3 3 0 00-3-3H2z" /><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M22 3h-6a4 4 0 00-4 4v14a3 3 0 013-3h7z" /></svg>
             <span className="text-xs mt-0.5">知识库</span>

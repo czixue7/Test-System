@@ -164,6 +164,17 @@ const Profile: React.FC = () => {
             </svg>
             <span className="text-xs mt-0.5">值班表</span>
           </Link>
+          {account?.role === 'admin' && (
+            <Link
+              to="/duty-approvals"
+              className="flex flex-col items-center py-1 px-4 text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200"
+            >
+              <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+              </svg>
+              <span className="text-xs mt-0.5">审批</span>
+            </Link>
+          )}
           <Link
             to="/placeholder"
             className="flex flex-col items-center py-1 px-4 text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200"

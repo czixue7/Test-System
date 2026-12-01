@@ -76,11 +76,6 @@ function connect(id: string, filename: string, target: { base: string; resource:
     // 已提交审核的批次不再重发，等管理员批复或驳回。
     const batch = local?.pending.find(item => !item.submitted);
     if (!local?.snapshot || !batch || local.conflict) return;
-    // 提交修改需要账号：未登录时只提示，等登录后由账号变化触发重试。
-    if (!useDataSourceStore.getState().account) {
-      store().setSharedDutyError(id, filename, '请先在设置中登录账号，再提交值班表修改');
-      return;
-    }
     writing = true;
     let delay = 0;
     let retry = true;
@@ -100,8 +95,8 @@ function connect(id: string, filename: string, target: { base: string; resource:
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       onError(error);
-      // 登录失效或被拒：不停留在 5 秒空转，等重新登录后账号变化再触发。
-      if (/登录已失效|请先在设置中登录|管理员开通|没有该操作权限/.test(message)) retry = false;
+      // 登录失效或被拒：不停留在 5 秒空转，等账号变化再触发。
+      if (/登录已失效|管理员开通|没有该操作权限/.test(message)) retry = false;
       else delay = retryMs;
     } finally {
       writing = false;
