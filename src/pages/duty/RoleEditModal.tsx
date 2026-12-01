@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { DutyRoleAssignment } from '../../types';
 import Modal from '../../components/Modal';
 import {
-  addRoleDraft, createRoleDrafts, dutyPostKind, dutyPostKindRank, finishRoleEdits, removeRoleDraft, renameRoleDraft,
+  addRoleDraft, createRoleDrafts, finishRoleEdits, postKindRank, removeRoleDraft, renameRoleDraft,
   roleGroupLabel, roleShiftCategory, roleShiftLabel, updateRoleDraftShift,
   RoleDraft, RoleNameChange, RoleShiftCategory,
 } from '../../utils/dutyRoleEdits';
@@ -57,7 +57,7 @@ const buildPersonRows = (draft: RoleDraft): PersonRow[] => {
   });
   return rows.map((row) => ({
     ...row,
-    labels: [...row.labels].sort((a, b) => dutyPostKindRank[dutyPostKind(a.name)] - dutyPostKindRank[dutyPostKind(b.name)]),
+    labels: [...row.labels].sort((a, b) => postKindRank(a) - postKindRank(b)),
   }));
 };
 

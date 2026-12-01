@@ -159,7 +159,7 @@ interface RoleModel {
 const postText = (name: string) => (name || '').replace(/^副岗位\s*/, '').trim();
 const setKey = (people: string[]) => [...people].sort().join('|');
 const byDate = (a: DutyRoleAssignment, b: DutyRoleAssignment) => a.date.localeCompare(b.date);
-const isPatrolPost = (post: DutyRolePost) => dutyPostKind(post.name) === 'patrol';
+const isPatrolPost = (post: DutyRolePost) => postText(post.name) !== '' && dutyPostKind(post.name) === 'patrol';
 const reportOf = (role: DutyRoleAssignment) =>
   role.posts.find((post) => dutyPostKind(post.name) === 'report')?.person || '';
 
@@ -315,14 +315,11 @@ function forecastRoles(models: RoleModel[], forecastShifts: DutyShift[]): DutyRo
       const patrolModel = model.patrolByCategory.get(category);
       const cycle = patrolModel?.cycle;
       if (patrolModel && cycle && cycle.length > 0) {
-        // 白班：按组循环，每班只用一组负责各自的几个分区
+        // 白班：按组循环，每班只用一组负责各自的几个分区；白班不设休息岗位
         const next = ((cycleState.get(category) ?? 0) + 1) % cycle.length;
         cycleState.set(category, next);
         const sig = cycle[next];
-        posts.push(
-          ...sig.patrol.map((p) => ({ name: p.name, person: p.person, kind: 'patrol' as const })),
-          ...sig.rest.map((person) => ({ name: '休息', person, kind: 'rest' as const })),
-        );
+        posts.push(...sig.patrol.map((p) => ({ name: p.name, person: p.person, kind: 'patrol' as const })));
       } else {
         const state = rotateState.get(category);
         if (state && patrolModel) {
@@ -338,6 +335,11 @@ function forecastRoles(models: RoleModel[], forecastShifts: DutyShift[]): DutyRo
         }
       }
 
+      // 班组名单固定：巡检循环没覆盖到的组员仍保留在名单中，只显示姓名。
+      const listed = new Set(posts.map((post) => post.person));
+      for (const person of model.personOrder) {
+        if (person && !listed.has(person)) posts.push({ name: '', person });
+      }
       out.push({
         date,
         group: model.group,

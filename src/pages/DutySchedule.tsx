@@ -1179,6 +1179,8 @@ const DutySchedule: React.FC = () => {
                       for (const post of role?.posts || []) {
                         // 标签类型由岗位名决定：巡检区域 / 保洁 / 做表 / 休息。
                         // 白班不显示休息标签，但保留名单，只显示纯姓名。
+                        // 未填写岗位名时同样保留名单，只显示姓名。
+                        if (!postLabel(post.name)) { addTag(post.person, '当班', 'on'); continue; }
                         const kind = dutyPostKind(post.name);
                         if (!isNight && kind === 'rest') { addTag(post.person, '当班', 'on'); continue; }
                         addTag(post.person, postLabel(post.name), kind);

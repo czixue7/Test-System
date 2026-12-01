@@ -16,9 +16,13 @@ export const dutyPostKind = (name: string): DutyRolePostKind => {
 // 同类型标签固定在同一位置：巡检第一、保洁第二、做表第三、休息第四。
 export const dutyPostKindRank: Record<DutyRolePostKind, number> = { patrol: 0, cleaning: 1, report: 2, rest: 3 };
 
+// 没有岗位名的人员只保留姓名，排序时排在所有带名标签之后。
+const emptyNameRank = 4;
+export const postKindRank = (post: { name: string; kind?: DutyRolePostKind }) =>
+  post.name.trim() ? dutyPostKindRank[post.kind ?? dutyPostKind(post.name)] : emptyNameRank;
+
 export const sortRolePosts = <T extends { name: string; kind?: DutyRolePostKind }>(posts: T[]): T[] =>
-  [...posts].sort((a, b) =>
-    dutyPostKindRank[a.kind ?? dutyPostKind(a.name)] - dutyPostKindRank[b.kind ?? dutyPostKind(b.name)]);
+  [...posts].sort((a, b) => postKindRank(a) - postKindRank(b));
 
 export type RoleNameChange = { from: string; to: string };
 export type RoleShiftCategory = 'white' | 'night';
@@ -125,8 +129,12 @@ export function renameRoleDraft(list: RoleDraft[], row: number, post: number | n
 export function finishRoleEdits(list: RoleDraft[]): { roles: DutyRoleAssignment[]; renames: RoleNameChange[] } {
   const changes = new Map<string, string>();
   const collect = (from: string, to: string) => {
-    if (from && !to) throw new Error('岗位名称不能为空；移除岗位请使用删除按钮');
+    if (from && !to) throw new Error('值班长名称不能为空');
     if (from && from !== to) changes.set(from, to);
+  };
+  // 岗位标签可以清空：清空只影响当天该人，不做整表改名，人员仍保留在名单中。
+  const collectPost = (from: string, to: string) => {
+    if (from && to && from !== to) changes.set(from, to);
   };
   const seen = new Set<string>();
   const roles = list.map(({ originalLeaderLabel, uid, posts, ...role }) => {
@@ -137,9 +145,9 @@ export function finishRoleEdits(list: RoleDraft[]): { roles: DutyRoleAssignment[
     collect(originalLeaderLabel, leaderLabel);
     const cleaned = sortRolePosts(posts.map(post => {
       const name = post.name.trim(), person = post.person.trim();
-      collect(post.originalName, name);
-      if (person && !name) throw new Error('请填写标签名称');
-      return { name, person, kind: dutyPostKind(name) };
+      collectPost(post.originalName, name);
+      // 岗位名可以留空：只保留人员在名单中，不显示岗位标签。
+      return { name, person, kind: name ? dutyPostKind(name) : undefined };
     }).filter(post => post.person));
     return { ...role, leaderLabel, leader: role.leader?.trim(), posts: cleaned };
   });

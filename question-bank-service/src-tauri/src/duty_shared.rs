@@ -101,7 +101,8 @@ fn validate(key: &str, value: &Value) -> bool {
                 }
                 && optional_text(&value["leader"], 256) && optional_text(&value["leaderLabel"], 256)
                 && value["posts"].as_array().is_some_and(|posts| posts.len() <= 256 && posts.iter().all(|post|
-                    text(&post["name"], 512) && text(&post["person"], 256)
+                    // 岗位名允许留空：只保留人员在名单中。
+                    optional_text(&post["name"], 512) && text(&post["person"], 256)
                     && (post["kind"].is_null() || matches!(post["kind"].as_str(), Some("patrol" | "cleaning" | "report" | "rest"))))))
         }
         ["shift", date] if date_key(date) => value.as_array().is_some_and(|shifts| {

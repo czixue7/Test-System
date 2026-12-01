@@ -63,9 +63,10 @@ function normalizeRoles(raw: JsonDutyScheduleData['roles'], defaultYear: number)
     const posts: DutyRolePost[] = (Array.isArray(r.posts) ? r.posts : []).flatMap((post) => {
       const name = String(post?.name ?? '').trim();
       const person = String(post?.person ?? '').trim();
-      if (!name || !person) return [];
+      // 岗位名可以留空：只要填写了姓名就保留在名单中。
+      if (!person) return [];
       // 名称决定标签类型；旧数据里的 kind 可能把「保洁(x/n)」笼统写成 patrol，统一按名称重新识别。
-      return [{ name, person, kind: dutyPostKind(name) }];
+      return [{ name, person, kind: name ? dutyPostKind(name) : undefined }];
     });
     const leader = String(r.leader ?? '').trim() || undefined;
     const group = String(r.group ?? '').trim();

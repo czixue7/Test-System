@@ -28,4 +28,17 @@ const swapEdits = finishRoleEdits(swapped);
 const swappedTable = applyDutyRoleEdits(roles, roles[0].date, swapEdits.roles, swapEdits.renames);
 assert.deepEqual(swappedTable.find(role => role.date === '2026-10-22')!.posts.map(post => post.name), ['暖通', '配电'], 'name swaps apply once without cascading');
 assert.throws(() => finishRoleEdits(renameRoleDraft(createRoleDrafts([roles[0]]), 0, null, '  ')), /不能为空/);
+// 岗位名可以留空：人员仍保留在名单中，且不产生跨日期的整表改名。
+const cleared = createRoleDrafts([roles[0]]);
+cleared[0].posts[0].name = '  ';
+const clearedEdits = finishRoleEdits(cleared);
+assert.deepEqual(clearedEdits.renames, [], '清空岗位名不应触发整表改名');
+assert.equal(clearedEdits.roles[0].posts.length, 2, '清空岗位名后人员仍保留在名单中');
+assert.equal(clearedEdits.roles[0].posts[0].person, '王五', '空岗位名的人员排在带名标签之后');
+assert.equal(clearedEdits.roles[0].posts[1].person, '李四');
+assert.equal(clearedEdits.roles[0].posts[1].name, '');
+assert.equal(clearedEdits.roles[0].posts[1].kind, undefined);
+const clearedTable = applyDutyRoleEdits(roles, roles[0].date, clearedEdits.roles, clearedEdits.renames);
+assert.deepEqual(clearedTable.find(role => role.date === '2026-10-22')!.posts.map(post => post.name), ['配电', '暖通'], '其他日期不受清空影响');
 console.log('✓ 岗位统一改名：全部日期/班组、值班长名称、姓名仅当天、交换名称不串改、草稿隔离与空名称校验');
+console.log('✓ 空岗位名：人员保留在名单中、不触发整表改名、其他日期不受影响');
