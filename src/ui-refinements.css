@@ -143,20 +143,16 @@
 /* 岗位人员和休息人员共用一个流式行；只在空间不足时整块换行。 */
 .duty-people { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
 /* 一个人员有多个标签时，卡片底色按 2:1:1 分段（首标签占一半），用颜色块暗示还有别的标签 */
-.duty-person-chip { --chip-leader: #eef2ff; --chip-patrol: #faf5ff; --chip-report: #f0fdfa; --chip-rest: #eef1f5; --chip-cross: #fffbeb; --chip-swap: #fffbeb; display: inline-flex; flex: 0 0 auto; align-items: center; gap: 4px; padding: 4px 6px; border: 1px solid #e2e8f0; border-radius: 6px; color: #334155; background: #fff; font-size: 12px; line-height: 18px; white-space: nowrap; max-width: 100%; }
-.dark .duty-person-chip { --chip-leader: #28518a; --chip-patrol: #443967; --chip-report: #1f4a4a; --chip-rest: #21314e; --chip-cross: #53432d; --chip-swap: #53432d; }
+/* 配色全部来自 src/config/dutyTagColors.json，由 dutyTagColors.ts 注入 --duty-tag-* 变量 */
+.duty-person-chip { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 4px; padding: 4px 6px; border: 1px solid #e2e8f0; border-radius: 6px; color: #334155; background: #fff; font-size: 12px; line-height: 18px; white-space: nowrap; max-width: 100%; }
 .duty-person-role { font-size: 11px; color: inherit; }
-.duty-person-chip--leader { color: #4338ca; border-color: #c7d2fe; background: #eef2ff; }
-.duty-person-chip--post { color: #7e22ce; border-color: #e9d5ff; background: #faf5ff; white-space: normal; overflow-wrap: anywhere; }
-.duty-person-chip--report { color: #0f766e; border-color: #99f6e4; background: #f0fdfa; }
-.duty-person-chip--rest { color: #5b6472; border-color: #cbd5e1; background: #eef1f5; }
-.duty-person-chip--cross { color: #92400e; border-color: #fbbf24; background: #fffbeb; }
+.duty-person-chip--leader { color: var(--duty-tag-leader); border-color: var(--duty-tag-leader-border); background: var(--duty-tag-leader-bg); }
+.duty-person-chip--post { color: var(--duty-tag-patrol); border-color: var(--duty-tag-patrol-border); background: var(--duty-tag-patrol-bg); white-space: normal; overflow-wrap: anywhere; }
+.duty-person-chip--cleaning { color: var(--duty-tag-cleaning); border-color: var(--duty-tag-cleaning-border); background: var(--duty-tag-cleaning-bg); }
+.duty-person-chip--report { color: var(--duty-tag-report); border-color: var(--duty-tag-report-border); background: var(--duty-tag-report-bg); }
+.duty-person-chip--rest { color: var(--duty-tag-rest); border-color: var(--duty-tag-rest-border); background: var(--duty-tag-rest-bg); }
+.duty-person-chip--cross { color: var(--duty-tag-cross); border-color: var(--duty-tag-cross-border); background: var(--duty-tag-cross-bg); }
 .dark .duty-person-chip { color: #edf4ff; background: #293f63; border-color: #49648e; }
-.dark .duty-person-chip--leader { color: #dbeafe; background: #28518a; border-color: #60a5fa; }
-.dark .duty-person-chip--post { color: #eee2ff; background: #443967; border-color: #a784d1; }
-.dark .duty-person-chip--report { color: #ccfbf1; background: #1f4a4a; border-color: #5eead4; }
-.dark .duty-person-chip--rest { color: #aebfd9; background: #21314e; border-color: #405676; }
-.dark .duty-person-chip--cross { color: #ffe1a6; background: #53432d; border-color: #b99559; }
 
 /* 只让人员名字区域可点击：卡片标题、演练内容不触发弹窗 */
 .duty-people--clickable { cursor: pointer; border-radius: 8px; padding: 2px; margin: -2px; transition: background-color 0.18s ease, box-shadow 0.18s ease; }
@@ -174,17 +170,13 @@
 .duty-tag-list { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }
 /* 标签宽度随文字自适应：过长的岗位名（如「(左)柴发+一层」）不再被省略号截断 */
 .duty-tag { display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center; min-width: 5.4em; max-width: 100%; min-height: 24px; padding: 2px 6px; border: 1px solid #e2e8f0; border-radius: 6px; background: #fff; color: #475569; font-size: 11px; line-height: 18px; text-align: center; white-space: normal; overflow-wrap: anywhere; }
-.duty-tag--leader { color: #4338ca; border-color: #c7d2fe; background: #eef2ff; }
-.duty-tag--patrol { color: #7e22ce; border-color: #e9d5ff; background: #faf5ff; }
-.duty-tag--report { color: #0f766e; border-color: #99f6e4; background: #f0fdfa; }
-.duty-tag--rest { color: #5b6472; border-color: #cbd5e1; background: #eef1f5; }
-.duty-tag--cross, .duty-tag--swap { color: #92400e; border-color: #fbbf24; background: #fffbeb; }
+.duty-tag--leader { color: var(--duty-tag-leader); border-color: var(--duty-tag-leader-border); background: var(--duty-tag-leader-bg); }
+.duty-tag--patrol { color: var(--duty-tag-patrol); border-color: var(--duty-tag-patrol-border); background: var(--duty-tag-patrol-bg); }
+.duty-tag--cleaning { color: var(--duty-tag-cleaning); border-color: var(--duty-tag-cleaning-border); background: var(--duty-tag-cleaning-bg); }
+.duty-tag--report { color: var(--duty-tag-report); border-color: var(--duty-tag-report-border); background: var(--duty-tag-report-bg); }
+.duty-tag--rest { color: var(--duty-tag-rest); border-color: var(--duty-tag-rest-border); background: var(--duty-tag-rest-bg); }
+.duty-tag--cross, .duty-tag--swap { color: var(--duty-tag-cross); border-color: var(--duty-tag-cross-border); background: var(--duty-tag-cross-bg); }
 .dark .duty-tag { color: #edf4ff; background: #293f63; border-color: #49648e; }
-.dark .duty-tag--leader { color: #dbeafe; background: #28518a; border-color: #60a5fa; }
-.dark .duty-tag--patrol { color: #eee2ff; background: #443967; border-color: #a784d1; }
-.dark .duty-tag--report { color: #ccfbf1; background: #1f4a4a; border-color: #5eead4; }
-.dark .duty-tag--rest { color: #aebfd9; background: #21314e; border-color: #405676; }
-.dark .duty-tag--cross, .dark .duty-tag--swap { color: #ffe1a6; background: #53432d; border-color: #b99559; }
 
 .duty-drill { display: block; width: 100%; overflow: hidden; padding: 0; border: 0; background: none; text-align: left; color: #253149; font: inherit; white-space: nowrap; }
 .dark .duty-drill { color: #e2e8f0; }

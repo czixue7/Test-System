@@ -9,7 +9,11 @@ import './components/grading-result-card.css';
 import './update-stages.css';
 import './debug-console.css';
 import { useThemeStore } from './store/themeStore';
+import { applyDutyTagColors } from './utils/dutyTagColors';
 import { initVConsoleOnStartup } from './utils/vconsoleManager';
+
+// 岗位标签配色来自 src/config/dutyTagColors.json，渲染前注入成 CSS 变量
+applyDutyTagColors();
 
 // 初始化副作用：都不允许因为异常而阻断应用启动
 // 控制台初始化失败也不阻断应用。

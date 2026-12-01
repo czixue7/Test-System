@@ -4,16 +4,17 @@ export const dutyLeaderLabel = (role: DutyRoleAssignment) => role.leaderLabel?.t
 // 展示时去掉「副岗位」前缀，历史已保存的数据也能显示为 (左)柴发+一层 这类短名称。
 export const postLabel = (name: string) => (name || '').replace(/^副岗位\s*/, '').trim();
 
-// 标签类型只由标签名决定：做表 / 休息 之外都算巡检区域。
+// 标签类型只由标签名决定：「保洁(x/4)」单列一类，做表 / 休息 之外都算巡检区域。
 export const dutyPostKind = (name: string): DutyRolePostKind => {
   const label = postLabel(name);
   if (label === '做表') return 'report';
   if (label === '休息' || label === '休') return 'rest';
+  if (/^保洁\s*[(（]?\s*\d+\s*[/／]\s*\d+\s*[)）]?$/.test(label)) return 'cleaning';
   return 'patrol';
 };
 
-// 同类型标签固定在同一位置：巡检第一、做表第二、休息第三。
-export const dutyPostKindRank: Record<DutyRolePostKind, number> = { patrol: 0, report: 1, rest: 2 };
+// 同类型标签固定在同一位置：巡检第一、保洁第二、做表第三、休息第四。
+export const dutyPostKindRank: Record<DutyRolePostKind, number> = { patrol: 0, cleaning: 1, report: 2, rest: 3 };
 
 export const sortRolePosts = <T extends { name: string; kind?: DutyRolePostKind }>(posts: T[]): T[] =>
   [...posts].sort((a, b) =>

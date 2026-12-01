@@ -1171,7 +1171,7 @@ const DutySchedule: React.FC = () => {
                       };
                       if (role?.leader) addTag(role.leader, dutyLeaderLabel(role), 'leader');
                       for (const post of role?.posts || []) {
-                        // 标签类型由岗位表列决定：巡检区域 / 做表 / 休息。
+                        // 标签类型由岗位名决定：巡检区域 / 保洁 / 做表 / 休息。
                         // 白班不显示休息标签，但保留名单，只显示纯姓名。
                         const kind = dutyPostKind(post.name);
                         if (!isNight && kind === 'rest') { addTag(post.person, '当班', 'on'); continue; }
@@ -1250,23 +1250,25 @@ const DutySchedule: React.FC = () => {
                               } : undefined}
                             >
                               {roster.map((person) => {
-                                // 姓名在前，标签一律排在人名之后；同类型标签位置固定：巡检 → 做表 → 休息 → 跨组/交换。
+                                // 姓名在前，标签一律排在人名之后；同类型标签位置固定：巡检 → 保洁 → 做表 → 休息 → 跨组/交换。
                                 // 卡片只显示第一个标签，其余用 +N 收起，点击后弹窗查看全部。
                                 const tags = sortDutyTags(person.tags.filter(tag => tag.kind !== 'on'));
                                 const primary = tags[0] || person.tags[0];
                                 const extra = Math.max(0, tags.length - 1);
                                 const chipClass = primary.kind === 'leader' ? 'duty-person-chip--leader'
                                   : primary.kind === 'patrol' ? 'duty-person-chip--post'
+                                  : primary.kind === 'cleaning' ? 'duty-person-chip--cleaning'
                                   : primary.kind === 'report' ? 'duty-person-chip--report'
                                   : primary.kind === 'rest' ? 'duty-person-chip--rest'
                                   : primary.kind === 'cross' || primary.kind === 'swap' ? 'duty-person-chip--cross'
                                   : '';
                                 // 多标签时底色按 2:1:1 分段（首标签占一半），用颜色块暗示还有其他标签
                                 const kinds = tags.map(tag => tag.kind).filter((kind, i, all) => all.indexOf(kind) === i).slice(0, 3);
+                                const chipBg = (kind: string) => `var(--duty-tag-${kind}-bg, transparent)`;
                                 const segmentStyle = kinds.length > 1
                                   ? { background: kinds.length === 2
-                                      ? `linear-gradient(90deg, var(--chip-${kinds[0]}) 0 66.7%, var(--chip-${kinds[1]}) 66.7% 100%)`
-                                      : `linear-gradient(90deg, var(--chip-${kinds[0]}) 0 50%, var(--chip-${kinds[1]}) 50% 75%, var(--chip-${kinds[2]}) 75% 100%)` }
+                                      ? `linear-gradient(90deg, ${chipBg(kinds[0])} 0 66.7%, ${chipBg(kinds[1])} 66.7% 100%)`
+                                      : `linear-gradient(90deg, ${chipBg(kinds[0])} 0 50%, ${chipBg(kinds[1])} 50% 75%, ${chipBg(kinds[2])} 75% 100%)` }
                                   : undefined;
                                 return (
                                   <span key={person.name} style={{ ...NO_BLUR, ...segmentStyle }} className={`duty-person-chip ${chipClass}`}>

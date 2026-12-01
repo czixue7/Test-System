@@ -15,6 +15,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     fs,
+    io::Write,
     net::SocketAddr,
     path::{Component, Path, PathBuf},
     pin::Pin,
@@ -415,6 +416,42 @@ fn bytes_response(status: u16, mime: &str, bytes: Vec<u8>) -> Response<Body> {
     response.extensions_mut().insert(preview);
     response
 }
+
+#[derive(Clone)]
+struct CompressDutyFile;
+
+fn accepts_gzip(headers: &axum::http::HeaderMap) -> bool {
+    headers.get_all("accept-encoding").iter().filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(',')).any(|encoding| {
+            let (name, parameters) = encoding.split_once(';').unwrap_or((encoding, ""));
+            name.trim().eq_ignore_ascii_case("gzip") &&
+                (!parameters.trim().starts_with("q=") ||
+                    parameters.trim()[2..].parse::<f32>().is_ok_and(|q| q > 0.0 && q <= 1.0))
+        })
+}
+
+async fn gzip_duty_file(response: Response<Body>) -> Response<Body> {
+    let (mut head, body) = response.into_parts();
+    let data = match to_bytes(body, MAX_FILE as usize).await {
+        Ok(data) => data,
+        Err(error) => return self::response(500, json!({"error":error.to_string()})),
+    };
+    let raw = data.clone();
+    let compressed = tokio::task::spawn_blocking(move || {
+        let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        encoder.write_all(&raw)?;
+        encoder.finish()
+    }).await;
+    let body = match compressed {
+        Ok(Ok(bytes)) if bytes.len() < data.len() => {
+            head.headers.insert("content-encoding", axum::http::HeaderValue::from_static("gzip"));
+            head.headers.remove("content-length");
+            Body::from(bytes)
+        }
+        _ => Body::from(data),
+    };
+    Response::from_parts(head, body)
+}
 #[derive(Clone, Copy)]
 struct ClientPeer(SocketAddr);
 
@@ -453,6 +490,7 @@ async fn handle(
         .and_then(|v| v.to_str().ok())
         .map(|v| v.strip_prefix("Bearer ") == Some(state.config.access_token.as_str()))
         .unwrap_or(false);
+    let gzip = accepts_gzip(req.headers());
     let watch = method == "GET" && path.starts_with("/api/v1/duty-shared/watch/");
     let permit = if watch { state.duty_watch_slots.try_acquire() } else { state.slots.try_acquire() };
     detail.resource = request_log::redact_text(&detail.resource, secret);
@@ -485,6 +523,11 @@ async fn handle(
             Ok(Err(_)) => response(413, json!({"error":"请求体超过 16 MiB"})),
             Err(_) => response(408, json!({"error":"读取请求超时"})),
         }
+    };
+    let res = if gzip && res.extensions().get::<CompressDutyFile>().is_some() {
+        gzip_duty_file(res).await
+    } else {
+        res
     };
     drop(permit);
     if download == 0 && res.body().is_end_stream() {
@@ -963,7 +1006,12 @@ async fn route(
         let bytes = tokio::fs::read(&file)
             .await
             .map_err(|e| (500, e.to_string()))?;
-        return Ok(bytes_response(200, mime, bytes));
+        let mut response = bytes_response(200, mime, bytes);
+        if mount.kind == "duty" && mime == "application/json; charset=utf-8" {
+            response.extensions_mut().insert(CompressDutyFile);
+            response.headers_mut().append("vary", axum::http::HeaderValue::from_static("Accept-Encoding"));
+        }
+        return Ok(response);
     }
     if let Some(rest) = path.strip_prefix("/api/v1/images/") {
         let Some((id, relative)) = rest.split_once('/') else {
@@ -1574,6 +1622,38 @@ mod tests {
         for secret in [&config.access_token, "private-body-key", "hidden-query"] { assert!(!text.contains(secret)); }
         fs::remove_dir_all(dir).unwrap();
     }
+    #[tokio::test]
+    async fn duty_json_download_negotiates_gzip_without_changing_workbook_bytes() {
+        use std::io::Read;
+        let dir = std::env::temp_dir().join(format!("duty-gzip-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let shifts = vec![json!({"date":"2026-11-30","shiftType":"night","tasks":["巡检"]}); 512];
+        let raw = serde_json::to_vec(&json!({"name":"排班表","shifts":shifts})).unwrap();
+        fs::write(dir.join("rota.json"), &raw).unwrap();
+        let mut config = Config::default();
+        config.port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        config.mounts.push(Mount { id:"duty".into(), name:"排班表".into(), kind:"duty".into(),
+            path:dir.to_string_lossy().into(), enabled:true });
+        let service = start(config.clone(), dir.join("state")).await.unwrap();
+        let url = format!("http://127.0.0.1:{}/files/duty/rota.json", config.port);
+        let client = reqwest::Client::new();
+        let response = client.get(&url).bearer_auth(&config.access_token)
+            .header("Accept-Encoding", "gzip").send().await.unwrap();
+        assert_eq!(response.headers()["content-encoding"], "gzip");
+        assert_eq!(response.headers()["vary"], "Accept-Encoding");
+        let compressed = response.bytes().await.unwrap();
+        assert!(compressed.len() < raw.len());
+        let mut decoded = Vec::new();
+        flate2::read::GzDecoder::new(compressed.as_ref()).read_to_end(&mut decoded).unwrap();
+        assert_eq!(decoded, raw);
+        let response = client.get(&url).bearer_auth(&config.access_token)
+            .header("Accept-Encoding", "gzip;q=0").send().await.unwrap();
+        assert!(!response.headers().contains_key("content-encoding"));
+        assert_eq!(response.bytes().await.unwrap().as_ref(), raw.as_slice());
+        service.stop().await.unwrap();
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     #[tokio::test]
     async fn duty_excel_catalog_and_binary_download() {
         let dir = std::env::temp_dir().join(format!("duty-excel-test-{}", uuid::Uuid::new_v4()));

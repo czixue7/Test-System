@@ -237,8 +237,8 @@ export interface DutyWeekDrill {
   major?: string; // 专业（电气 / 暖通 / 弱电 …）
 }
 
-// 岗位标签类型：巡检区域 / 做表 / 班内轮休；旧数据没有该字段，按巡检处理
-export type DutyRolePostKind = 'patrol' | 'report' | 'rest';
+// 岗位标签类型：巡检区域 / 保洁 / 做表 / 班内轮休；旧数据没有该字段，按巡检处理
+export type DutyRolePostKind = 'patrol' | 'cleaning' | 'report' | 'rest';
 
 // 岗位划分中的一项：标签名称 → 人员
 export interface DutyRolePost {

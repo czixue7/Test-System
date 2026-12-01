@@ -2489,6 +2489,7 @@ version = "0.1.4"
 dependencies = [
  "axum",
  "base64 0.22.1",
+ "flate2",
  "http-body",
  "percent-encoding",
  "regex",

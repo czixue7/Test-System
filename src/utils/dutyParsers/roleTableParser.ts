@@ -8,11 +8,12 @@
  *   R3+ 数据：9/17 | C | 夜 | 徐森 | 祝坤 | ... | 董正午 | 欧武扬、孙言超、廖孝鑫
  *
  * 解析产物：DutyRoleAssignment[]（日期 + 班组 → 值班长 + 标签划分）。
- * 标签只有三类：巡检区域（patrol）、做表（report）、休息（rest）；
+ * 标签分四类：巡检区域（patrol）、保洁（cleaning）、做表（report）、休息（rest）；
  * 旧表里的配电 / 柴发 / 暖通上 / 暖通下 主岗位列不再作为标签。
  * 「规律提取」「附录」等非数据行（日期无法识别）自动跳过。
  */
 import { DutyRolePost, DutyRolePostKind, DutyShiftType } from '../../types';
+import { dutyPostKind } from '../dutyRoleEdits';
 import { DutySheetParser, SheetParseContext, SheetParseOutput, emptySheetOutput } from './types';
 import { extractGroupFromName, formatDateStr, isRestShiftText, mapShiftTextToType } from './shared';
 
@@ -24,11 +25,9 @@ const RESERVED_HEADERS = new Set([
 // 旧主岗位列：不再算作标签（巡检只保留区域列）
 const LEGACY_MAIN_POSTS = new Set(['配电', '柴发', '暖通下', '暖通上', '暖通①', '暖通②']);
 
-// 表头 → 标签类型；未命中即巡检区域
+// 表头 → 标签类型；做表 / 休息 / 保洁(x/4) 之外都算巡检区域
 function headerKind(name: string): DutyRolePostKind {
-  if (name === '做表') return 'report';
-  if (name === '休息' || name === '休') return 'rest';
-  return 'patrol';
+  return dutyPostKind(name);
 }
 
 // 一个单元格里可能写多人（「欧武扬、孙言超、廖孝鑫」）

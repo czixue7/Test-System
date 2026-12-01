@@ -1,0 +1,19 @@
+{
+  "comment": "值班表岗位标签配色。light / dark 各一套，键名对应标签类型（swap 未定义时沿用 cross）。改完需重新构建生效。",
+  "light": {
+    "leader": { "color": "#4338ca", "border": "#c7d2fe", "background": "#eef2ff" },
+    "patrol": { "color": "#7e22ce", "border": "#e9d5ff", "background": "#faf5ff" },
+    "cleaning": { "color": "#c2410c", "border": "#fdba74", "background": "#fff7ed" },
+    "report": { "color": "#0f766e", "border": "#99f6e4", "background": "#f0fdfa" },
+    "rest": { "color": "#5b6472", "border": "#cbd5e1", "background": "#eef1f5" },
+    "cross": { "color": "#92400e", "border": "#fbbf24", "background": "#fffbeb" }
+  },
+  "dark": {
+    "leader": { "color": "#dbeafe", "border": "#60a5fa", "background": "#28518a" },
+    "patrol": { "color": "#eee2ff", "border": "#a784d1", "background": "#443967" },
+    "cleaning": { "color": "#fed7aa", "border": "#fb923c", "background": "#42231a" },
+    "report": { "color": "#ccfbf1", "border": "#5eead4", "background": "#1f4a4a" },
+    "rest": { "color": "#aebfd9", "border": "#405676", "background": "#21314e" },
+    "cross": { "color": "#ffe1a6", "border": "#b99559", "background": "#53432d" }
+  }
+}
