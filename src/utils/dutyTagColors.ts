@@ -5,7 +5,7 @@
  */
 import palette from '../config/dutyTagColors.json';
 
-export type DutyTagColorKey = 'leader' | 'patrol' | 'cleaning' | 'report' | 'rest' | 'cross' | 'swap';
+export type DutyTagColorKey = 'neutral' | 'leader' | 'patrol' | 'cleaning' | 'report' | 'rest' | 'cross' | 'swap';
 
 interface TagColor {
   color: string;
@@ -18,7 +18,7 @@ interface Palette {
   dark: Record<string, TagColor>;
 }
 
-const KEYS: DutyTagColorKey[] = ['leader', 'patrol', 'cleaning', 'report', 'rest', 'cross', 'swap'];
+const KEYS: DutyTagColorKey[] = ['neutral', 'leader', 'patrol', 'cleaning', 'report', 'rest', 'cross', 'swap'];
 
 // swap（跨组交换）默认沿用 cross 的配色，只有显式配置时才单独定义
 const pick = (source: Record<string, TagColor>, key: DutyTagColorKey): TagColor | undefined =>

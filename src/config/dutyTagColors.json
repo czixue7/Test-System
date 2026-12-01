@@ -1,6 +1,7 @@
 {
-  "comment": "值班表岗位标签配色。light / dark 各一套，键名对应标签类型（swap 未定义时沿用 cross）。改完需重新构建生效。",
+  "comment": "值班表岗位标签配色。light / dark 各一套，键名对应标签类型（swap 未定义时沿用 cross，neutral 为无类型标签的中性底色）。改完需重新构建生效。",
   "light": {
+    "neutral": { "color": "#334155", "border": "#e2e8f0", "background": "#ffffff" },
     "leader": { "color": "#4338ca", "border": "#c7d2fe", "background": "#eef2ff" },
     "patrol": { "color": "#7e22ce", "border": "#e9d5ff", "background": "#faf5ff" },
     "cleaning": { "color": "#c2410c", "border": "#fdba74", "background": "#fff7ed" },
@@ -9,6 +10,7 @@
     "cross": { "color": "#92400e", "border": "#fbbf24", "background": "#fffbeb" }
   },
   "dark": {
+    "neutral": { "color": "#edf4ff", "border": "#49648e", "background": "#293f63" },
     "leader": { "color": "#dbeafe", "border": "#60a5fa", "background": "#28518a" },
     "patrol": { "color": "#eee2ff", "border": "#a784d1", "background": "#443967" },
     "cleaning": { "color": "#fed7aa", "border": "#fb923c", "background": "#42231a" },
