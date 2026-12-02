@@ -155,8 +155,6 @@ globalThis.fetch = (async (url: string, init?: RequestInit) => {
             },
           ],
     );
-  if (url.endsWith("/app-update.json"))
-    return Response.json({ version: "0.4.0", assets: [] });
   throw new Error(`Unexpected request: ${url}`);
 }) as any;
 requests = [];
@@ -238,10 +236,7 @@ await useUpdaterStore.getState().startDownload();
 assert.match(useUpdaterStore.getState().logs.at(-1)!, /重新检查更新/);
 assert.equal(requests.length, 0);
 assert.equal((await checkUpdate()).error, true);
-assert(
-  requests.every((r) => r.url.startsWith("https://api.h2bb62d03.nyat.app:13547")),
-  "只允许内置服务自身的探测请求，不能再回退到已删除/停用的仓库",
-);
+assert.equal(requests.length, 0, "停用仓库后不再请求软件更新，也不回退到电脑服务");
 console.log(
   "✓ 同版本同构建优先 Gitee，其余按版本/构建与启用顺序取源；停用/删除或换序不违背该优先规则",
 );
@@ -284,7 +279,7 @@ let nativeAttempts = 0;
   transformCallback: () => 1,
   invoke: async () => {
     nativeAttempts++;
-    store.getState().saveSource(defaultSources().find((s) => s.id === "builtin-service")!);
+    store.getState().setSourceEnabled("default-gitee", true);
     throw new Error("Offline");
   },
 };

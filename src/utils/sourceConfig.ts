@@ -7,7 +7,7 @@ export interface DataSourceEntry {
   token: string;
   enabled: boolean;
 }
-/** 内置电脑服务来源，安装包与在线内容都可直接使用。 */
+/** 内置电脑服务来源，提供在线内容。 */
 export const builtinSources = (): DataSourceEntry[] => [
   {
     id: "builtin-service",

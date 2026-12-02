@@ -1,15 +1,15 @@
-import { enabledSources, updateSourcesFingerprint, useDataSourceStore } from "../store/dataSourceStore";
-import { DataSourceEntry } from "./sourceConfig";
+import { repositorySources, updateSourcesFingerprint } from "../store/dataSourceStore";
+import { serviceSourceFor } from "./dataSourceRequest";
 import { fetchRemoteJson, releaseMetadataUrl } from "./remoteRepo";
-import { resolveSourceResource } from "./dataSourceRequest";
 import { platformAsset } from "./updateAssets";
 export type ReleaseAsset = { name: string; browser_download_url: string };
+type RepositorySource = ReturnType<typeof repositorySources>[number];
 interface Release {
   version: string;
   hash: string | null;
   assets: ReleaseAsset[];
   notes: string;
-  entry: DataSourceEntry;
+  entry: RepositorySource;
 }
 export function compareVersions(a: string, b: string): number {
   const left = a.split(".").map(Number),
@@ -46,8 +46,7 @@ function buildKey(value: string): { base: bigint; letter: number } | null {
   };
 }
 // Published builds use YYYYMMDD, optionally followed by an A-Z suffix.
-// Keep comparisons compatible with the brief YYMMDD format and arbitrary
-// numeric service builds so existing packages cannot distort update ordering.
+// Keep comparisons compatible with the brief YYMMDD format and older numeric builds.
 function dateBuild(value: string): string | null {
   const full = /^\d{6}$/.test(value) ? `20${value}` : value;
   if (!/^20\d{6}$/.test(full)) return null;
@@ -69,7 +68,7 @@ const hashOf = (body: unknown): string | null =>
   typeof body === "string"
     ? normalizeHash(body.match(/hash[:\s]+([a-z0-9]+)/i)?.[1])
     : null;
-function parseReleases(data: any, entry: DataSourceEntry): Release[] {
+function parseReleases(data: any, entry: RepositorySource): Release[] {
   const list: any[] =
     entry.kind === "gitee"
       ? Array.isArray(data?.releases)
@@ -88,9 +87,7 @@ function parseReleases(data: any, entry: DataSourceEntry): Release[] {
       const hash = gitee
         ? hashOf(item.release?.description) || hashOf(item.tag?.message)
         : typeof item.versionHash === "string"
-          ? entry.kind === "service" && /^\d{1,20}[A-Za-z]?$/.test(item.versionHash)
-            ? item.versionHash.toUpperCase()
-            : normalizeHash(item.versionHash)
+          ? normalizeHash(item.versionHash)
           : hashOf(item.body);
       const raw = gitee ? item.release?.attach_files : item.assets;
       const assets: ReleaseAsset[] = (Array.isArray(raw) ? raw : []).flatMap(
@@ -100,15 +97,11 @@ function parseReleases(data: any, entry: DataSourceEntry): Release[] {
             : asset.browser_download_url || asset.url;
           if (typeof asset.name !== "string" || typeof url !== "string")
             return [];
-          if (entry.kind === "service") {
-            try { return [{ name: asset.name, browser_download_url: resolveSourceResource(url, entry.url) }]; }
-            catch { return []; }
-          }
           const resolved = new URL(
             url,
             gitee ? "https://gitee.com" : `${entry.url}/`,
           );
-          return ["http:", "https:"].includes(resolved.protocol)
+          return ["http:", "https:"].includes(resolved.protocol) && !serviceSourceFor(resolved.href)
             ? [{ name: asset.name, browser_download_url: resolved.href }]
             : [];
         },
@@ -116,13 +109,10 @@ function parseReleases(data: any, entry: DataSourceEntry): Release[] {
       return { version, hash, assets, notes: String(
         gitee
           ? item.release?.description ?? item.tag?.message ?? ""
-          : entry.kind === "service"
-            ? item.notes ?? item.body ?? item.message ?? ""
-            : item.body ?? "",
+          : item.body ?? "",
       ).trim(), entry };
     })
     .filter((release) => /^\d+(?:\.\d+){1,3}$/.test(release.version)
-      && (entry.kind !== "service" || release.hash !== null)
       && platformAsset(release.assets) !== null);
 }
 const newer = (a: Release, b: Release) =>
@@ -131,14 +121,13 @@ const newer = (a: Release, b: Release) =>
 const preferGiteeOnTie = (best: Release, current: Release) =>
   best.entry.kind === "gitee" || current.entry.kind !== "gitee" ? best : current;
 export async function configuredRelease() {
-  if (!useDataSourceStore.getState().updatesEnabled) throw new Error("软件更新已关闭，请在设置中开启后重试");
-  const entries = enabledSources(),
+  const entries = repositorySources(),
     fingerprint = updateSourcesFingerprint();
   if (!entries.length)
     throw new Error("没有启用的安装包更新来源，请在设置中添加或启用条目");
   const results = await Promise.allSettled(
     entries.map(async (entry) =>
-      parseReleases(await fetchRemoteJson(releaseMetadataUrl(entry)), entry),
+      parseReleases(await fetchRemoteJson(releaseMetadataUrl(entry), "repository"), entry),
     ),
   );
   if (fingerprint !== updateSourcesFingerprint())
@@ -163,7 +152,7 @@ export async function configuredRelease() {
         r.hash === primary.hash,
     )
     .flatMap((r) => r.assets);
-  // 首选来源可能不提供发布说明（如电脑服务），此时取同一版本与构建的其他来源。
+  // 首选来源缺少说明时，使用同一版本与构建的其他来源。
   const notes = primary.notes || releases.find(r =>
     r !== primary && compareVersions(r.version, primary.version) === 0 && r.hash === primary.hash && r.notes,
   )?.notes || "";

@@ -258,9 +258,19 @@ export interface DutyRoleAssignment {
 }
 
 export type DutyAnnotation = DutyDrill[] | DutyRoleAssignment | DutyShift[] | null;
+/** 服务台记录的批复结果：提交者据此得知哪条通过、哪条被驳回。 */
+export interface SharedDutyDecision {
+  approval: string;
+  /** 本次批复的唯一标记，同一审批单多次批复时用来只提示一次 */
+  version: string;
+  approved: string[];
+  rejected: string[];
+  at: number;
+}
 export interface SharedDutySnapshot {
   revision: number;
   entries: Record<string, { version: string; value: DutyAnnotation }>;
+  decisions?: SharedDutyDecision[];
 }
 export interface SharedDutyBatch {
   id: string;
@@ -273,6 +283,8 @@ export interface SharedDutyState {
   pending: SharedDutyBatch[];
   conflict?: boolean;
   error?: string;
+  /** 已经处理过的批复结果（`approve-{审批单 ID}`），用于只提示一次 */
+  decided?: string[];
 }
 
 /** 岗位标签的一组颜色：文字、边框、底色 */

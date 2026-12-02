@@ -29,7 +29,7 @@ export function createUpdateStage(phase: UpdatePhase, extras: Partial<UpdateStag
 }
 export function resolveUpdateStage(state: UpdaterView): UpdateStageModel {
   const { updateInfo: info, downloadProgress: progress, logs } = state;
-  const extras = { version: info?.latestVersion, source: info?.sourceName || (info?.source === 'gitee' ? 'Gitee' : info?.source === 'github' ? 'GitHub' : info?.source === 'service' ? '电脑服务' : undefined) };
+  const extras = { version: info?.latestVersion, source: info?.sourceName || (info?.source === 'gitee' ? 'Gitee' : info?.source === 'github' ? 'GitHub' : undefined) };
   if (state.checkingUpdate) return createUpdateStage('checking', extras);
   if (state.downloadStatus === 'downloading') {
     const percentage = Number.isFinite(progress.percentage) ? Math.max(0, Math.min(100, progress.percentage)) : 0;

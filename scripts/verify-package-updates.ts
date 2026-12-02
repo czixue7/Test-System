@@ -15,23 +15,31 @@ const nextPatch = (() => {
 })();
 const currentTag = `v${CURRENT_VERSION}`;
 for(const source of store.getState().sources)store.getState().deleteSource(source.id);
-store.getState().saveSource({id:'packages',kind:'service',name:'软件包',url:'https://packages.test/prefix',token:'package-test-token-1234',enabled:true});
+store.getState().saveSource({id:'packages',kind:'service',name:'电脑服务',url:'https://packages.test/prefix',token:'package-test-token-1234',enabled:true});
+let requestCount = 0;
 let releases:any[]=[
-  {version:nextPatch,versionHash:'2026102101',assets:[{name:`app_v${nextPatch}_build2026102101_arm64.apk`,browser_download_url:'/files/p/app.apk'}]},
-  {version:'0.5.0',versionHash:'9',assets:[{name:'app_v0.5.0_build9_x64.exe',browser_download_url:'/files/p/app.exe'}]},
+  {tag_name:`v${nextPatch}`,body:'hash:20261021A',assets:[
+    {name:`app_v${nextPatch}_build20261021A_arm64.apk`,browser_download_url:'https://github.com/test/repo/releases/download/test/app.apk'},
+    {name:`app_v${nextPatch}_build20261021A_x64.exe`,browser_download_url:'https://github.com/test/repo/releases/download/test/app.exe'},
+  ]},
 ];
 globalThis.fetch=(async(url:any,init:any)=>{
-  assert.equal(String(url),'https://packages.test/prefix/app-update.json');
-  assert.equal(init.headers.Authorization,'Bearer package-test-token-1234');
+  requestCount++;
+  assert.equal(String(url),'https://api.github.com/repos/test/repo/releases?per_page=20');
+  assert.equal(new Headers(init.headers).get('Authorization'),null);
   return Response.json(releases);
 }) as any;
+await assert.rejects(configuredRelease(), /没有启用/);
+assert.equal(requestCount, 0);
+store.getState().saveSource({id:'github-build',kind:'github',name:'GitHub',url:'https://github.com/test/repo',token:'',enabled:true});
 let result=await configuredRelease();
-assert.equal(result.latest_version,nextPatch);assert.equal(result.version_hash,'2026102101');
-assert.equal(result.assets[0].browser_download_url,'https://packages.test/prefix/files/p/app.apk');
+assert.equal(result.latest_version,nextPatch);assert.equal(result.version_hash,'20261021A');
+assert.equal(platformAsset(result.assets)?.browser_download_url,'https://github.com/test/repo/releases/download/test/app.apk');
 assert.equal((await checkUpdate()).hasUpdate,true);
 nav('Windows NT 10.0; Win64; x64','Win32');
-result=await configuredRelease();assert.equal(result.latest_version,'0.5.0');assert.equal(result.version_hash,'9');
-// Downloading from a desktop service must use native auth rather than window.open.
+result=await configuredRelease();assert.equal(result.latest_version,nextPatch);assert.equal(result.version_hash,'20261021A');
+const windowsAsset = platformAsset(result.assets)!;
+assert.match(windowsAsset.browser_download_url, /app\.exe$/);
 let native:any;
 let revealed=false;
 (globalThis as any).window.__TAURI_INTERNALS__={transformCallback:()=>1,invoke:async(command:string,args:any)=>{
@@ -41,14 +49,14 @@ let revealed=false;
   }
   assert.equal(command,'download_apk');native=args;return `C:\\Downloads\\${args.filename}`;
 }};
-await downloadApk(result.assets[0].browser_download_url,'app.exe');
-assert.equal(native.bearerToken,'package-test-token-1234');
-useUpdaterStore.setState({updateInfo:{hasUpdate:true,latestVersion:'0.5.0',downloadUrl:result.assets[0].browser_download_url,assetName:result.assets[0].name,versionHash:'9'},downloadedFilePath:'',checkingUpdate:false,downloadStatus:'idle'});
+await downloadApk(windowsAsset.browser_download_url,'app.exe');
+assert.equal(native.bearerToken,undefined);
+useUpdaterStore.setState({updateInfo:{hasUpdate:true,latestVersion:nextPatch,downloadUrl:windowsAsset.browser_download_url,assetName:windowsAsset.name,versionHash:'20261021A'},downloadedFilePath:'',checkingUpdate:false,downloadStatus:'idle'});
 await useUpdaterStore.getState().startDownload();
 assert.equal(useUpdaterStore.getState().downloadStatus,'downloaded');assert.ok(native.filename.endsWith('.exe'));
 await useUpdaterStore.getState().installUpdate();assert.equal(revealed,true);
 delete (globalThis as any).window.__TAURI_INTERNALS__;
-releases=[{version:'9.0.0',versionHash:'123',assets:[{name:'app.exe',browser_download_url:'https://outside.test/app.exe'}]}];
+releases=[{tag_name:'v9.0.0',body:'hash:20261021A',assets:[{name:'app.exe',browser_download_url:'https://packages.test/prefix/app.exe'}]}];
 await assert.rejects(configuredRelease(),/有效更新/);
 nav('Android x86','Linux i686');
 assert.equal(platformAsset([{name:'app_arm64.apk',browser_download_url:'/arm64'}]),null);
@@ -64,15 +72,13 @@ assert.equal(platformAsset([
   {name:'Answer_Test_v0.4.6_build20260101A_x64.exe',browser_download_url:'/old'},
   {name:'Answer_Test_v0.4.6_build20261129C_x64.exe',browser_download_url:'/new'},
 ])?.browser_download_url,'/new');
-console.log('✓ 服务台更新：平台独立选版本、任意数字构建号、相对路径前缀、鉴权下载、桌面原生下载、越界地址拒绝、架构过滤');
+console.log('✓ 电脑服务不参与软件更新；仓库安装包下载不附带服务密钥；桌面原生下载及架构过滤正常');
 assert.equal(compareBuildNumbers('261021','20261021'),0);
 assert(compareBuildNumbers('261022','20261021')>0);
 assert(compareBuildNumbers('20261020','261021')<0);
 assert(compareBuildNumbers('261231','270101')<0);
 assert(compareBuildNumbers('9','10')<0);
 nav('Android arm64','Linux aarch64');
-store.getState().deleteSource('packages');
-store.getState().saveSource({id:'github-build',kind:'github',name:'GitHub',url:'https://github.com/test/repo',token:'',enabled:true});
 globalThis.fetch=(async()=>Response.json([{tag_name:currentTag,body:'hash:261021',assets:[{name:`Answer_Test_${currentTag}_build261021_arm64.apk`,browser_download_url:'https://example.test/app.apk'}]}])) as any;
 assert.equal((await configuredRelease()).version_hash,'261021');
 assert.equal((await checkUpdate()).hasUpdate,false);

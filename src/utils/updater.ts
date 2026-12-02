@@ -1,9 +1,8 @@
 import { invoke, Channel } from '@tauri-apps/api/core';
 import { open } from '@tauri-apps/plugin-shell';
 import { configuredRelease, compareVersions, compareBuildNumbers } from './releaseSources';
-import { sourceTokenFor } from './dataSourceRequest';
 import { platformAsset } from './updateAssets';
-import { updateSourcesFingerprint as sourcesFingerprint, useDataSourceStore } from '../store/dataSourceStore';
+import { updateSourcesFingerprint as sourcesFingerprint } from '../store/dataSourceStore';
 
 export interface DownloadProgress {
   downloaded: number;
@@ -23,7 +22,7 @@ export interface UpdateInfo {
   /** 发布说明（已移除构建号注释） */
   releaseNotes?: string;
   /** 实际采用的发布源 */
-  source?: 'gitee' | 'github' | 'service';
+  source?: 'gitee' | 'github';
   sourceId?: string;
   sourceName?: string;
   sourcesFingerprint?: string;
@@ -74,13 +73,13 @@ export function calculateVersionHash(version: string, buildInfo?: string): strin
   return Math.abs(hash).toString(16).substring(0, 8);
 }
 
-export const CURRENT_VERSION = '0.4.6';
+export const CURRENT_VERSION = '0.4.7';
 
 /**
  * 当前版本哈希（每次构建时更新）
  * 用于区分同一版本的不同构建
  */
-export const CURRENT_VERSION_HASH = '20261201E'; // 北京时间 YYYYMMDD + 字母后缀，同日首次构建为 A，之后 B-Z 递增
+export const CURRENT_VERSION_HASH = '20261203B'; // 北京时间 YYYYMMDD + 字母后缀，同日首次构建为 A，之后 B-Z 递增
 
 /**
  * 检查当前系统架构
@@ -262,7 +261,6 @@ export async function downloadApk(
   downloadId?: string,
   signal?: AbortSignal
 ): Promise<string> {
-  if (!useDataSourceStore.getState().updatesEnabled) throw new Error('软件更新已关闭');
   const candidates = [url, ...(fallbackUrls || []).filter((u) => !!u && u !== url)];
   const configuredSources = sourcesFingerprint();
   console.log(`[Updater] 开始下载 APK，候选地址数: ${candidates.length}`);
@@ -288,7 +286,6 @@ export async function downloadApk(
 
       // 调用 Tauri 后端命令下载文件
       const filePath = await invoke<string>('download_apk', {
-        bearerToken: sourceTokenFor(candidate),
         url: candidate,
         filename,
         downloadId: downloadId || filename,

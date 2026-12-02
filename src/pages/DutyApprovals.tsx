@@ -10,6 +10,7 @@ import type { DutyAnnotation, DutyDrill, DutyRoleAssignment, DutyShift } from '.
 interface ApprovalItem {
   id: string;
   batchId: string;
+  account: string;
   accountName: string;
   relative: string;
   revision: number;
@@ -22,7 +23,8 @@ interface ApprovalItem {
 interface DecideResult {
   revision: number;
   applied: string[];
-  skipped: string[];
+  rejected: string[];
+  pending: string[];
 }
 
 const formatTime = (seconds: number) =>
@@ -63,9 +65,18 @@ function preview(value: unknown): string {
   return [drill.date, drill.group ? `${drill.group} 组` : '', drill.name].filter(Boolean).join(' · ');
 }
 
+/** 同一个人（含未登录）的提交归到一张卡片里。 */
+interface SubmitterGroup {
+  key: string;
+  name: string;
+  items: ApprovalItem[];
+  count: number;
+  createdAt: number;
+}
+
 const DutyApprovals: React.FC = () => {
-  const navigate = useNavigate();
   const handleGoBack = useBackNavigation('/');
+  const navigate = useNavigate();
   const safeArea = useSafeArea();
   const { sources, syncSourceId, account } = useDataSourceStore();
   // 优先用当前同步来源，没选定时退回第一个启用的电脑服务。
@@ -75,9 +86,7 @@ const DutyApprovals: React.FC = () => {
   const isAdmin = account?.role === 'admin';
 
   const [items, setItems] = useState<ApprovalItem[]>([]);
-  const [activeId, setActiveId] = useState('');
-  const [checked, setChecked] = useState<Set<string>>(new Set());
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState('');
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
 
@@ -88,10 +97,8 @@ const DutyApprovals: React.FC = () => {
         base: service.url,
         token: service.token,
       });
-      const list = Array.isArray(data?.items) ? data.items : [];
-      setItems(list);
+      setItems(Array.isArray(data?.items) ? data.items : []);
       setError('');
-      setActiveId((current) => (list.some((item) => item.id === current) ? current : ''));
     } catch (e) {
       setItems([]);
       setError(e instanceof Error ? e.message : String(e));
@@ -106,49 +113,63 @@ const DutyApprovals: React.FC = () => {
     return () => clearInterval(timer);
   }, [load]);
 
-  const active = useMemo(() => items.find((item) => item.id === activeId), [items, activeId]);
-  const keys = useMemo(() => (active ? Object.keys(active.changes).sort() : []), [active]);
+  const groups = useMemo<SubmitterGroup[]>(() => {
+    const map = new Map<string, SubmitterGroup>();
+    for (const item of items) {
+      const key = item.account || 'anonymous';
+      const group = map.get(key);
+      if (group) {
+        group.items.push(item);
+        group.count += Object.keys(item.changes).length;
+        group.createdAt = Math.max(group.createdAt, item.createdAt);
+      } else {
+        map.set(key, {
+          key,
+          name: item.accountName || '未登录用户',
+          items: [item],
+          count: Object.keys(item.changes).length,
+          createdAt: item.createdAt,
+        });
+      }
+    }
+    return [...map.values()].sort((a, b) => b.createdAt - a.createdAt);
+  }, [items]);
 
-  useEffect(() => {
-    // 展开一项时默认全选，管理员可逐条取消。
-    setChecked(new Set(keys));
-    setMessage('');
-  }, [activeId, keys.join('|')]);
-
-  const toggle = (key: string, on: boolean) => {
-    setChecked((current) => {
-      const next = new Set(current);
-      if (on) next.add(key);
-      else next.delete(key);
-      return next;
-    });
-  };
-
-  const decide = async (approve: string[]) => {
-    if (!active || !service) return;
-    setBusy(true);
+  /** approve / reject 都为空时该条留在队列里，等待管理员稍后处理。 */
+  const decide = async (approvalId: string, approve: string[], reject: string[]) => {
+    if (!service) return;
+    setBusy(approvalId);
     setError('');
     setMessage('');
     try {
       const { data } = await sourceRequest<DecideResult>(
-        `api/v1/duty-approvals/${encodeURIComponent(active.id)}/decide`,
-        { base: service.url, token: service.token, method: 'POST', data: { approve } },
+        `api/v1/duty-approvals/${encodeURIComponent(approvalId)}/decide`,
+        { base: service.url, token: service.token, method: 'POST', data: { approve, reject } },
       );
-      setMessage(
-        approve.length
-          ? `已通过 ${data.applied.length} 条，共享版本更新为 r${data.revision}`
-          : `已驳回 ${data.skipped.length} 条修改`,
-      );
+      const parts = [
+        data.applied.length ? `通过 ${data.applied.length} 条` : '',
+        data.rejected.length ? `驳回 ${data.rejected.length} 条` : '',
+      ].filter(Boolean);
+      setMessage(`${parts.join('，')}，共享版本更新为 r${data.revision}`);
       await load();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
-      setBusy(false);
+      setBusy('');
     }
   };
 
+  const decideGroup = async (group: SubmitterGroup, approve: boolean) => {
+    for (const item of group.items) {
+      const keys = Object.keys(item.changes);
+      await decide(item.id, approve ? keys : [], approve ? [] : keys);
+    }
+  };
+
+  const total = items.reduce((sum, item) => sum + Object.keys(item.changes).length, 0);
+
   return (
-    <div className="min-h-screen bg-gray-50 dark:bg-gray-900" style={{ paddingTop: safeArea.top + 36 }}>
+    <div className="min-h-screen bg-gray-50 dark:bg-gray-900" style={{ paddingTop: safeArea.top + 36, paddingBottom: safeArea.bottom + 70 }}>
       <header
         className="fixed top-0 left-0 right-0 z-40 bg-white dark:bg-gray-900 border-b border-gray-100 dark:border-gray-800"
         style={{ paddingTop: safeArea.top }}
@@ -164,7 +185,7 @@ const DutyApprovals: React.FC = () => {
         </div>
       </header>
 
-      <div className="max-w-lg mx-auto px-4 py-4" style={{ paddingBottom: safeArea.bottom + 24 }}>
+      <div className="max-w-lg mx-auto px-4 py-4">
         {!isAdmin ? (
           <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-sm p-6 text-center text-sm text-gray-500 dark:text-gray-400">
             请在「我的 → 电脑服务账号」登录管理员账号后查看待审修改。
@@ -181,77 +202,107 @@ const DutyApprovals: React.FC = () => {
             {message && (
               <div className="mb-3 rounded-xl bg-teal-50 dark:bg-teal-950/40 px-3 py-2 text-xs text-teal-700 dark:text-teal-300">{message}</div>
             )}
-            {items.length === 0 ? (
+            {groups.length === 0 ? (
               <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-sm p-8 text-center">
                 <p className="text-sm text-gray-500 dark:text-gray-400">暂无待审核的修改</p>
               </div>
             ) : (
               <div className="space-y-3">
                 <p className="text-xs text-gray-500 dark:text-gray-400">
-                  共 {items.length} 项待审。展开后可逐条勾选通过，未勾选的会被驳回。
+                  {groups.length} 人提交，共 {total} 项修改。可逐条处理，也可整人通过或整人驳回。
                 </p>
-                {items.map((item) => {
-                  const open = item.id === activeId;
-                  const itemKeys = Object.keys(item.changes).sort();
+                {groups.map((group) => {
+                  const groupBusy = group.items.some((item) => busy === item.id);
                   return (
-                    <div key={item.id} className="bg-white dark:bg-gray-800 rounded-2xl shadow-sm border border-gray-100 dark:border-gray-700 overflow-hidden">
-                      <button onClick={() => setActiveId(open ? '' : item.id)} className="w-full text-left px-4 py-3 flex items-center gap-2">
+                    <div key={group.key} className="bg-white dark:bg-gray-800 rounded-2xl shadow-sm border border-gray-100 dark:border-gray-700 overflow-hidden">
+                      <div className="flex items-center gap-2 px-4 py-3 bg-gray-50 dark:bg-gray-800/80 border-b border-gray-100 dark:border-gray-700">
+                        <div className="w-8 h-8 rounded-full bg-teal-500/15 text-teal-600 dark:text-teal-400 flex items-center justify-center text-sm font-semibold shrink-0">
+                          {group.name.slice(0, 1)}
+                        </div>
                         <div className="min-w-0 flex-1">
-                          <div className="text-sm font-semibold text-gray-800 dark:text-gray-100 truncate">{item.relative}</div>
-                          <div className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
-                            {item.accountName || '未登录用户'} · {itemKeys.length} 项 · {formatTime(item.createdAt)}
+                          <div className="text-sm font-semibold text-gray-800 dark:text-gray-100 truncate">{group.name}</div>
+                          <div className="text-xs text-gray-500 dark:text-gray-400">
+                            {group.items.length} 份提交 · {group.count} 项 · {formatTime(group.createdAt)}
                           </div>
                         </div>
-                        <span className="text-xs text-blue-600 dark:text-blue-400 shrink-0">{open ? '收起' : '查看'}</span>
-                      </button>
-                      {open && (
-                        <div className="border-t border-gray-100 dark:border-gray-700 px-4 py-3">
-                          <p className="text-xs text-gray-500 dark:text-gray-400 mb-2">
-                            基于共享版本 r{item.targetRevision}（当前 r{item.revision}）
-                            {item.revision !== item.targetRevision && '，期间已有他人改动'}
-                          </p>
-                          <div className="space-y-2">
-                            {itemKeys.map((key) => (
-                              <label key={key} className="flex gap-2 items-start">
-                                <input
-                                  type="checkbox"
-                                  className="mt-1"
-                                  checked={checked.has(key)}
-                                  onChange={(e) => toggle(key, e.target.checked)}
-                                />
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            disabled={!!busy}
+                            onClick={() => void decideGroup(group, true)}
+                            className="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-teal-500 text-white disabled:opacity-40"
+                          >
+                            全部通过
+                          </button>
+                          <button
+                            disabled={!!busy}
+                            onClick={() => void decideGroup(group, false)}
+                            className="px-2.5 py-1.5 rounded-lg text-xs font-medium border border-gray-200 dark:border-gray-600 text-gray-600 dark:text-gray-300 disabled:opacity-40"
+                          >
+                            全部驳回
+                          </button>
+                        </div>
+                      </div>
+                      <div className="divide-y divide-gray-100 dark:divide-gray-700">
+                        {group.items.map((item) => {
+                          const itemKeys = Object.keys(item.changes).sort();
+                          return (
+                            <div key={item.id} className="px-4 py-3">
+                              <div className="flex items-center gap-2 mb-2">
                                 <div className="min-w-0 flex-1">
-                                  <div className="text-[11px] font-mono text-gray-400 dark:text-gray-500 truncate">{key}</div>
-                                  <div className="text-sm text-gray-800 dark:text-gray-100 break-words">{preview(item.changes[key])}</div>
-                                  <div className="text-xs text-gray-400 dark:text-gray-500 break-words">原：{preview(item.current?.[key])}</div>
+                                  <div className="text-xs font-medium text-gray-700 dark:text-gray-200 truncate">{item.relative}</div>
+                                  <div className="text-[11px] text-gray-400 dark:text-gray-500 mt-0.5">
+                                    基于 r{item.targetRevision}（当前 r{item.revision}）
+                                    {item.revision !== item.targetRevision && '，期间已有他人改动'}
+                                  </div>
                                 </div>
-                              </label>
-                            ))}
-                          </div>
-                          <div className="flex flex-wrap gap-2 mt-3">
-                            <button
-                              disabled={busy || checked.size === 0}
-                              onClick={() => void decide([...checked])}
-                              className="px-3 py-2 rounded-lg text-sm bg-blue-500 text-white disabled:opacity-50"
-                            >
-                              通过所选（{checked.size}）
-                            </button>
-                            <button
-                              disabled={busy}
-                              onClick={() => void decide([])}
-                              className="px-3 py-2 rounded-lg text-sm border border-gray-200 dark:border-gray-600 text-gray-600 dark:text-gray-300 disabled:opacity-50"
-                            >
-                              全部驳回
-                            </button>
-                            <button
-                              disabled={busy}
-                              onClick={() => navigate('/duty')}
-                              className="px-3 py-2 rounded-lg text-sm border border-gray-200 dark:border-gray-600 text-gray-600 dark:text-gray-300 disabled:opacity-50"
-                            >
-                              去值班表修改
-                            </button>
-                          </div>
-                        </div>
-                      )}
+                                <button
+                                  disabled={!!busy}
+                                  onClick={() => void decide(item.id, itemKeys, [])}
+                                  className="px-2 py-1 rounded-md text-[11px] font-medium bg-teal-500/10 text-teal-700 dark:text-teal-300 disabled:opacity-40"
+                                >
+                                  整份通过
+                                </button>
+                                <button
+                                  disabled={!!busy}
+                                  onClick={() => void decide(item.id, [], itemKeys)}
+                                  className="px-2 py-1 rounded-md text-[11px] font-medium bg-rose-500/10 text-rose-600 dark:text-rose-300 disabled:opacity-40"
+                                >
+                                  整份驳回
+                                </button>
+                              </div>
+                              <div className={groupBusy ? 'space-y-2 opacity-60' : 'space-y-2'}>
+                                {itemKeys.map((key) => (
+                                  <div key={key} className="rounded-xl border border-gray-100 dark:border-gray-700 px-3 py-2">
+                                    <div className="text-[11px] font-mono text-gray-400 dark:text-gray-500 truncate">{key}</div>
+                                    <div className="text-sm text-gray-800 dark:text-gray-100 break-words mt-0.5">
+                                      {preview(item.changes[key])}
+                                    </div>
+                                    <div className="text-xs text-gray-400 dark:text-gray-500 break-words">
+                                      原：{preview(item.current?.[key])}
+                                    </div>
+                                    <div className="flex items-center gap-2 mt-1.5">
+                                      <button
+                                        disabled={!!busy}
+                                        onClick={() => void decide(item.id, [key], [])}
+                                        className="px-2 py-1 rounded-md text-[11px] font-medium bg-teal-500 text-white disabled:opacity-40"
+                                      >
+                                        通过
+                                      </button>
+                                      <button
+                                        disabled={!!busy}
+                                        onClick={() => void decide(item.id, [], [key])}
+                                        className="px-2 py-1 rounded-md text-[11px] font-medium border border-gray-200 dark:border-gray-600 text-gray-600 dark:text-gray-300 disabled:opacity-40"
+                                      >
+                                        拒绝
+                                      </button>
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
                     </div>
                   );
                 })}
@@ -260,6 +311,34 @@ const DutyApprovals: React.FC = () => {
           </>
         )}
       </div>
+
+      {/* 底部导航：与其它页面保持一致，审批 tab 高亮 */}
+      <nav className="fixed bottom-0 left-0 right-0 bg-white border-t border-gray-200 shadow-lg dark:bg-gray-800 dark:border-gray-700" style={{ paddingBottom: safeArea.bottom }}>
+        <div className="max-w-lg mx-auto flex justify-around py-0.5">
+          <button onClick={() => navigate('/')} className="flex flex-col items-center py-1 px-4 text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200">
+            <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6" /></svg>
+            <span className="text-xs mt-0.5">首页</span>
+          </button>
+          <button onClick={() => navigate('/duty')} className="flex flex-col items-center py-1 px-4 text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200">
+            <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" /></svg>
+            <span className="text-xs mt-0.5">值班表</span>
+          </button>
+          {isAdmin && (
+            <button className="flex flex-col items-center py-1 px-4 text-blue-600 dark:text-blue-400">
+              <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
+              <span className="text-xs mt-0.5 font-medium">审批</span>
+            </button>
+          )}
+          <button onClick={() => navigate('/placeholder')} className="flex flex-col items-center py-1 px-4 text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200">
+            <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2 3h6a4 4 0 014 4v14a3 3 0 00-3-3H2z" /><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M22 3h-6a4 4 0 00-4 4v14a3 3 0 013-3h7z" /></svg>
+            <span className="text-xs mt-0.5">知识库</span>
+          </button>
+          <button onClick={() => navigate('/profile')} className="flex flex-col items-center py-1 px-4 text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200">
+            <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" /></svg>
+            <span className="text-xs mt-0.5">我的</span>
+          </button>
+        </div>
+      </nav>
     </div>
   );
 };

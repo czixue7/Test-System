@@ -1,6 +1,5 @@
 import { create } from 'zustand';
-import { sourceTokenFor } from '../utils/dataSourceRequest';
-import { updateSourcesFingerprint as sourcesFingerprint, useDataSourceStore } from './dataSourceStore';
+import { updateSourcesFingerprint as sourcesFingerprint } from './dataSourceStore';
 import {
   checkUpdate as doCheckUpdate,
   downloadApk,
@@ -118,7 +117,6 @@ export const useUpdaterStore = create<UpdaterState>((set, get) => ({
 
   startDownload: async () => {
     const { updateInfo, addLog } = get();
-    if (!useDataSourceStore.getState().updatesEnabled) { addLog('软件更新已关闭'); return; }
     if (activeDownload || get().downloadStatus === 'installing' || get().checkingUpdate) return;
     if (get().downloadedFilePath) {
       set({ downloadStatus: 'downloaded' });
@@ -136,10 +134,6 @@ export const useUpdaterStore = create<UpdaterState>((set, get) => ({
     }
 
     if (!isTauri()) {
-      if (sourceTokenFor(updateInfo.downloadUrl)) {
-        addLog('电脑服务安装包需要在桌面或 Android 应用中下载');
-        return;
-      }
       addLog('错误: 不在 Tauri 环境中，无法使用原生下载');
       window.open(updateInfo.downloadUrl, '_blank');
       return;

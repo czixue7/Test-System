@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { isTauri } from "./env";
 import { traceNativeRequest } from "./debugConsole";
 import { sourceTokenFor } from "./dataSourceRequest";
-import { enabledSources, sourcesFingerprint } from "../store/dataSourceStore";
+import { repositorySources, sourcesFingerprint, updateSourcesFingerprint } from "../store/dataSourceStore";
 import {
   DataSourceEntry,
   repositoryInfo,
@@ -14,9 +14,7 @@ export const GITHUB_OWNER = "czixue7",
   REPO_NAME = "Test-System",
   REPO_BRANCH = "main";
 const cleanPath = (path: string) => path.replace(/^\/+/, "");
-export function repositorySources() {
-  return enabledSources().filter((s) => s.kind !== "service");
-}
+export { repositorySources };
 export function repoFileUrl(
   source: DataSourceEntry,
   path: string,
@@ -102,7 +100,6 @@ export function scopedRepoResource(
   return url;
 }
 export function releaseMetadataUrl(source: DataSourceEntry): string {
-  if (source.kind === "service") return `${source.url}/app-update.json`;
   const { owner, repo } = repositoryInfo(source);
   return source.kind === "gitee"
     ? `${source.url}/releases.json`
@@ -110,17 +107,19 @@ export function releaseMetadataUrl(source: DataSourceEntry): string {
 }
 export async function fetchRemoteText(
   candidates: string | string[],
+  scope?: "repository",
 ): Promise<string> {
-  const fingerprint = sourcesFingerprint();
+  const getFingerprint = scope === "repository" ? updateSourcesFingerprint : sourcesFingerprint;
+  const fingerprint = getFingerprint();
   const list = [
     ...new Set(typeof candidates === "string" ? [candidates] : candidates),
   ];
   let lastError: unknown;
   for (const url of list) {
-    if (fingerprint !== sourcesFingerprint())
+    if (fingerprint !== getFingerprint())
       throw new Error("数据来源已修改，请重新获取");
     try {
-      const token = sourceTokenFor(url);
+      const token = scope === "repository" ? undefined : sourceTokenFor(url);
       if (isTauri())
         return await traceNativeRequest("GET", url, token ? { Authorization: "•••" } : {}, () => invoke<string>("fetch_remote_text", {
           url,
@@ -152,8 +151,9 @@ export async function fetchRemoteText(
 }
 export async function fetchRemoteJson<T>(
   candidates: string | string[],
+  scope?: "repository",
 ): Promise<T> {
-  return JSON.parse(await fetchRemoteText(candidates)) as T;
+  return JSON.parse(await fetchRemoteText(candidates, scope)) as T;
 }
 export async function fetchRemoteBytes(
   candidates: string | string[],

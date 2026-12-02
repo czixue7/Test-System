@@ -13,7 +13,6 @@ const { fetchConfiguredIndex } = await import('../src/utils/sourceCatalog');
 const { fetchBankContent, bankContentHash } = await import('../src/utils/bankContent');
 const { checkBankUpdate, findLocalBank } = await import('../src/utils/bankIndex');
 const { configuredRelease } = await import('../src/utils/releaseSources');
-const { downloadApk } = await import('../src/utils/updater');
 
 const oldRaw = JSON.stringify({name:'旧题库',questions:[{type:'subjective',content:'旧题目',correctAnswer:'旧答案'}]});
 const newRaw = JSON.stringify({name:'新题库',questions:[{type:'subjective',content:'新题目',correctAnswer:'新答案'}]});
@@ -33,10 +32,9 @@ globalThis.fetch = (async (input:any) => {
     return Response.json({systemBanks:[],userBanks:[entry]});
   }
   if (url.includes('releases')) {
-    if (disabledDuringRead) source.getState().setUpdatesEnabled(false);
+    if (disabledDuringRead) source.getState().setSourceEnabled('default-gitee', false);
     return Response.json(url.includes('gitee') ? {releases:[{tag:{name:'v0.5.0'},release:{description:'hash:20261020',attach_files:[]}}]} : [{tag_name:'v0.5.0',body:'hash:20261020',assets:[]}]);
   }
-  if (url.endsWith('app-update.json')) return Response.json({version:'0.4.0',assets:[]});
   if (url.endsWith('files/demo.json')) {
     if (url.includes('githubusercontent.com') && failure === 'offline') return new Response('offline',{status:503});
     return new Response(failure === 'corrupt-all' || (failure === 'corrupt-primary' && url.includes('githubusercontent.com')) || url.includes('gitee.com') ? oldRaw : newRaw);
@@ -99,19 +97,22 @@ console.log('✓ 管理页跨来源定位同一题库、不回退旧版本、本
 assert.equal(validateSource({...defaults[0],url:defaults[1].url}).kind,'github');
 assert.equal(validateSource({...defaults[1],url:defaults[0].url}).kind,'gitee');
 const bankFingerprint = sourcesFingerprint(), updateFingerprint = updateSourcesFingerprint();
-source.getState().setUpdatesEnabled(false); calls.length=0;
-await assert.rejects(configuredRelease(),/软件更新已关闭/);
-await assert.rejects(downloadApk('https://unused.test/app.apk','test.apk'),/软件更新已关闭/);
+source.getState().setSourceEnabled('service', false);
+assert.notEqual(sourcesFingerprint(), bankFingerprint);
+assert.equal(updateSourcesFingerprint(), updateFingerprint);
+source.getState().setSourceEnabled('service', true);
+for (const entry of defaults) source.getState().setSourceEnabled(entry.id, false);
+calls.length=0;
+await assert.rejects(configuredRelease(),/没有启用/);
 assert.equal(calls.length,0);
-assert.equal(sourcesFingerprint(),bankFingerprint);
 assert.notEqual(updateSourcesFingerprint(),updateFingerprint);
 assert.equal((await fetchConfiguredIndex('bank')).userBanks.length,1,'bank catalogs remain available with software updates disabled');
-source.getState().setUpdatesEnabled(true);
+for (const entry of defaults) source.getState().setSourceEnabled(entry.id, true);
 disabledDuringRead=true;
 await assert.rejects(configuredRelease(),/已修改/);
-disabledDuringRead=false; source.getState().setUpdatesEnabled(true);
-await source.persist.rehydrate(); assert.equal(source.getState().updatesEnabled,true);
-console.log('✓ 软件更新类型按地址识别平台；开关持久化、阻止更新请求及下载，不影响题库获取；在途结果失效');
+disabledDuringRead=false;
+source.getState().setSourceEnabled('default-gitee', true);
+console.log('✓ 软件更新按地址识别平台；停用仓库后仍可通过电脑服务获取题库；仅变更仓库来源会使在途更新检查失效');
 
 const manifest = JSON.parse(fs.readFileSync('bank-index.json','utf8'));
 assert(manifest.systemBanks.every((item:any) => decodeURIComponent(item.downloadUrl).includes('/main/banks/')));

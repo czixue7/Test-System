@@ -18,7 +18,6 @@ const options: [SyncKind, string, string, string][] = [
   ["summaries", "总结", "同步总结内容", "各类总结的历史版本"],
   ["chat", "AI 聊天", "同步 AI 聊天内容", "会话与消息，不含 API 密钥"],
   ["config", "API 配置", "同步 API 配置（包含 Key）", "与服务台双向同步配置、完整 Key 和接口密码；冲突保留副本"],
-  ["duty", "值班表", "获取公共值班表", "仅获取服务台发布的值班表，不上传本机排班"],
 ];
 const symbol = { gitee: "G", github: "GH", service: "PC" };
 const Chevron = ({ open }: { open: boolean }) => (
@@ -122,7 +121,7 @@ export default function DataSourceSettings() {
         throw new Error("链接未指向兼容的题库服务台");
       return "连接成功，访问密钥有效";
     }
-    await fetchRemoteJson(releaseMetadataUrl(entry));
+    await fetchRemoteJson(releaseMetadataUrl(entry), "repository");
     return "连接成功，已获取软件更新信息";
   };
   return (
@@ -402,21 +401,14 @@ export default function DataSourceSettings() {
             <span className="ds-subtitle">
               {active
                 ? `${active.name} · 仅手动同步 · ${state.lastSync ? `最近 ${new Date(state.lastSync).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : "尚未同步"}`
-                : "知识库 · 总结 · AI 聊天 · API 配置；值班表只获取发布内容"}
+                : "知识库 · 总结 · AI 聊天 · API 配置"}
             </span>
           </span>
           <Chevron open={syncExpanded} />
         </button>
         <Collapse open={syncExpanded}>
           <div className="ds-body" id={`${id}-sync`}>
-            <p className="ds-note">仅手动执行。题库和值班表只获取发布目录；其他内容按空间 ID 合并。API 配置选项包含完整 Key 和接口密码，仅在可信服务上启用。启动、资料缺失和恢复网络均不会自动同步。</p>
-            <div className="ds-sync-list" role="group" aria-label="软件更新设置">
-              <label className="ds-sync-row">
-                <span><span className="ds-sync-name">软件更新</span><span className="ds-sync-hint">允许从已启用来源检查和下载软件更新，不影响题库获取</span></span>
-                <input type="checkbox" role="switch" className="ds-switch" aria-label="软件更新" checked={state.updatesEnabled}
-                  onChange={e => state.setUpdatesEnabled(e.target.checked)} />
-              </label>
-            </div>
+            <p className="ds-note">个人内容按空间 ID 手动同步。API 配置选项包含完整 Key 和接口密码，仅在可信服务上启用。</p>
             <SettingsSelect
               label="同步服务"
               value={state.syncSourceId ?? ""}
@@ -434,10 +426,9 @@ export default function DataSourceSettings() {
             {!services.length && (
               <p className="ds-note">先在数据来源中添加并启用一个电脑服务。</p>
             )}
-            {(["public", "personal"] as const).map(group => (
-            <div className="ds-sync-list" key={group} role="group" aria-label={group === "public" ? "公共资源（仅获取）" : "个人内容（双向同步）"}>
-              <p className="ds-sync-name">{group === "public" ? "公共值班表 · 仅获取，不使用空间 ID" : "个人内容 · 按空间 ID 双向同步"}</p>
-              {options.filter(([key]) => (key === "banks" || key === "duty") === (group === "public")).map(([key, name, label, hint]) => (
+            <div className="ds-sync-list" role="group" aria-label="个人内容（双向同步）">
+              <p className="ds-sync-name">个人内容 · 按空间 ID 双向同步</p>
+              {options.map(([key, name, label, hint]) => (
                 <label key={key} className="ds-sync-row">
                   <span>
                     <span className="ds-sync-name">{name}</span>
@@ -456,13 +447,12 @@ export default function DataSourceSettings() {
               ))}
               <div className="ds-actions">
                 <button className="ds-primary"
-                  disabled={busy || !state.url || (group === "personal" && spaceDirty) || !options.some(([key]) => ((key === "banks" || key === "duty") === (group === "public")) && state.sync[key])}
-                  onClick={() => void act(async () => { await syncDataNow(group); return ""; }, false)}>
-                  {state.syncing ? "处理中…" : group === "public" ? "获取值班表" : "立即同步个人内容"}
+                  disabled={busy || !state.url || spaceDirty || !syncCount}
+                  onClick={() => void act(async () => { await syncDataNow("personal"); return ""; }, false)}>
+                  {state.syncing ? "处理中…" : "立即同步个人内容"}
                 </button>
               </div>
             </div>
-            ))}
             <div className="ds-advanced">
               <button
                 type="button"
@@ -527,7 +517,7 @@ export default function DataSourceSettings() {
           <>
             <span className="break-all">
               删除“{deleting?.name}
-              ”后，将停止从该来源获取题库、值班表及安装包更新。
+              ”后，将停止从该来源获取{deleting?.kind === "service" ? "题库和值班表" : "题库、值班表及安装包更新"}。
             </span>
             {deleting?.id === state.syncSourceId && (
               <p className="mt-2">

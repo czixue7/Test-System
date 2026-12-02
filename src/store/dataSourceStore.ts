@@ -25,8 +25,6 @@ interface DataSourceState {
   lastSync: string;
   lastError: string;
   syncing: boolean;
-  updatesEnabled: boolean;
-  setUpdatesEnabled: (enabled: boolean) => void;
   setAccount: (account: SourceAccount | null) => void;
   saveSource: (entry: DataSourceEntry) => void;
   deleteSource: (id: string) => void;
@@ -60,8 +58,6 @@ export const useDataSourceStore = create<DataSourceState>()(
       lastSync: "",
       lastError: "",
       syncing: false,
-      updatesEnabled: true,
-      setUpdatesEnabled: (updatesEnabled) => set({ updatesEnabled }),
       setAccount: (account) => set({ account }),
       saveSource: (entry) => {
         const clean = validateSource(entry);
@@ -155,7 +151,6 @@ export const useDataSourceStore = create<DataSourceState>()(
         account: state.account ?? null,
         sync: state.sync,
         lastSync: state.lastSync,
-        updatesEnabled: state.updatesEnabled,
       }),
       merge: (saved, current) => {
         const state = (saved ?? {}) as Partial<DataSourceState>;
@@ -199,7 +194,6 @@ export const useDataSourceStore = create<DataSourceState>()(
           ...state,
           syncing: false,
           lastError: "",
-          updatesEnabled: typeof state.updatesEnabled === "boolean" ? state.updatesEnabled : true,
           sources,
           ...selected(sources, id),
           account: state.account && typeof state.account.token === "string" ? state.account : null,
@@ -215,6 +209,12 @@ export function enabledSources(): DataSourceEntry[] {
 export function sourcesFingerprint(): string {
   return JSON.stringify(enabledSources());
 }
+export function repositorySources() {
+  return enabledSources().filter(
+    (source): source is DataSourceEntry & { kind: "github" | "gitee" } =>
+      source.kind === "github" || source.kind === "gitee",
+  );
+}
 export function updateSourcesFingerprint(): string {
-  return JSON.stringify({ enabled: useDataSourceStore.getState().updatesEnabled, sources: enabledSources() });
+  return JSON.stringify(repositorySources());
 }

@@ -45,6 +45,8 @@ let snapshot: SharedDutySnapshot = { revision: 0, entries: {} };
 const waiters = new Set<(value: Response) => void>();
 const accepted = new Set<string>();
 let loseNextWriteResponse = false;
+let failWatch = false;
+let snapshotReads = 0;
 globalThis.fetch = (async (input, init) => {
   const url = new URL(String(input));
   assert.equal(url.origin + '/prefix', base);
@@ -68,6 +70,8 @@ globalThis.fetch = (async (input, init) => {
     return Response.json(snapshot);
   }
   const requested = url.pathname.match(/\/watch\/(\d+)\//);
+  if (requested && failWatch) throw new Error('connection reset');
+  if (!requested) snapshotReads++;
   if (requested && Number(requested[1]) === snapshot.revision) {
     return new Promise<Response>(resolve => waiters.add(resolve));
   }
@@ -78,6 +82,13 @@ let stop = startSharedDutySync();
 try {
   await waitUntil(() => waiters.size === 2);
   assert.deepEqual(displayed(leftId).drills, referenceDrills);
+  store.setSharedDutyError(leftId, filename, '旧连接错误');
+  store.setSharedDutyError(rightId, filename, '标注提交失败：请重新登录');
+  for (const resolve of waiters) resolve(new Response(null, { status: 204 }));
+  waiters.clear();
+  await waitUntil(() => !raw(leftId).sharedAnnotations?.error && waiters.size === 2);
+  assert.equal(raw(rightId).sharedAnnotations?.error, '标注提交失败：请重新登录');
+  store.setSharedDutyError(rightId, filename, '');
   const staleEditor = displayed(rightId);
   store.updateDuty(leftId, { drills: [drill(day, '甲端修改')] });
   await waitUntil(() => displayed(rightId).drills?.[0]?.name === '甲端修改' && !raw(leftId).sharedAnnotations?.pending.length);
@@ -130,6 +141,14 @@ try {
   stop = startSharedDutySync();
   await waitUntil(() => raw(rightId).sharedAnnotations?.conflict === true);
   assert.equal(raw(rightId).sharedAnnotations?.pending.length, 1);
+  assert.equal(displayed(leftId).drills?.[0]?.name, '服务端有不同的标注');
+  await waitUntil(() => waiters.size === 2);
+  const readsBeforeFallback = snapshotReads;
+  failWatch = true;
+  for (const resolve of waiters) resolve(new Response(null, { status: 204 }));
+  waiters.clear();
+  await waitUntil(() => snapshotReads >= readsBeforeFallback + 2);
+  assert(!raw(leftId).sharedAnnotations?.error, '断开的长轮询应降级为短请求，不误报服务不可用');
   assert.equal(displayed(leftId).drills?.[0]?.name, '服务端有不同的标注');
   console.log('✓ 共享排班：同一来源版本回退可重提，保留离线标注和真实冲突');
 } finally {

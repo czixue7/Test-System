@@ -177,11 +177,13 @@ function buildRoleModels(roles: DutyRoleAssignment[]): RoleModel[] {
     const sorted = [...list].sort(byDate);
     const last = sorted[sorted.length - 1];
 
+    // 做表名单取「最近一轮」的顺序：从最后一个班次往前收集，遇到重复即为一轮结束。
+    // 这样已移出做表轮换的历史人员不会在推算时被重新带回来。
     const reportCycle: string[] = [];
-    for (const role of sorted) {
-      const person = reportOf(role);
-      if (person && !reportCycle.includes(person)) reportCycle.push(person);
+    for (let i = sorted.length - 1; i >= 0 && !reportCycle.includes(reportOf(sorted[i])); i--) {
+      if (reportOf(sorted[i])) reportCycle.push(reportOf(sorted[i]));
     }
+    reportCycle.reverse();
     if (reportCycle.length === 0) continue;
 
     const patrolByCategory = new Map<RoleShiftCategory, RolePatrolModel>();

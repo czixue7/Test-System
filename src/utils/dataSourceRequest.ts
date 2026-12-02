@@ -77,7 +77,7 @@ export function sourceRequestError(error: unknown, method = "GET", url?: string)
   if (transientRequestError(error))
     return method === "PUT"
       ? "连接中断，同步结果尚未确认；请检查网络后重新同步"
-      : `无法连接电脑服务${target}，请检查服务地址、网络和浏览器跨域设置`;
+      : `无法连接电脑服务${target}，请检查服务地址和网络${isTauri() ? "" : "，以及浏览器跨域设置"}`;
   return error instanceof Error ? error.message : String(error);
 }
 
@@ -90,6 +90,7 @@ export async function sourceRequest<T>(
     token?: string;
     account?: string;
     raw?: boolean;
+    retryRead?: boolean;
   } = {},
 ): Promise<{ status: number; data: T }> {
   const state = useDataSourceStore.getState();
@@ -97,6 +98,7 @@ export async function sourceRequest<T>(
   const token = options.token ?? state.token;
   const account = options.account ?? state.account?.token;
   const method = options.method ?? "GET";
+  const retry = method === "GET" && options.retryRead !== false;
   const body =
     options.data === undefined ? undefined : JSON.stringify(options.data);
   let status: number;
@@ -132,10 +134,10 @@ export async function sourceRequest<T>(
         status = res.status;
         text = await res.text();
       }
-      if (method === "GET" && attempt === 0 && [502, 503, 504].includes(status)) continue;
+      if (retry && attempt === 0 && [502, 503, 504].includes(status)) continue;
       break;
     } catch (error) {
-      if (method === "GET" && attempt === 0 && transientRequestError(error)) continue;
+      if (retry && attempt === 0 && transientRequestError(error)) continue;
       throw new Error(sourceRequestError(error, method, url));
     }
   }
