@@ -286,6 +286,25 @@ check('migrateLegacyHistory：无旧缓存时不产生幽灵版本', () => {
   eq(migrateLegacyHistory({ content: '   ' }, []).length, 0);
 });
 
+const { collectWrongQuestions, mergeWrongQuestions } = await import('../src/utils/wrongQuestions');
+check('交卷保留部分正确题、首个同名 ID 和答题顺序，已有错题保持原样', () => {
+  const make = (id: string, question = id): import('../src/types').Question => ({
+    id, question, type: 'single-choice', correctAnswer: 'B', score: 1, category: '', difficulty: 'easy',
+  });
+  const questions = [make('a'), make('b'), make('a', '重复'), make('c'), make('d')];
+  const wrong = collectWrongQuestions(questions, [
+    { questionId: 'b', answer: 'A', isCorrect: 1 },
+    { questionId: 'c', answer: '', isCorrect: 0 },
+    { questionId: 'd', answer: 'B', isCorrect: 2 },
+    { questionId: 'missing', answer: 'A', isCorrect: 0 },
+    { questionId: 'a', answer: 'A', isCorrect: 0 },
+  ]);
+  eq(wrong, [questions[1], questions[0]]);
+  const existing = [make('a', '历史')];
+  eq(mergeWrongQuestions(existing, [...wrong, ...wrong]), [make('a', '历史'), questions[1]]);
+  eq(existing.length, 1);
+});
+
 // =====================================================================
 console.log(`\n${'='.repeat(64)}`);
 console.log(`通过 ${passed} 项，失败 ${failures.length} 项`);

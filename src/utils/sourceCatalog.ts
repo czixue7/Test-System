@@ -63,6 +63,7 @@ async function fromRepository(
     systemKey = bank ? "systemBanks" : "systemDuties",
     userKey = bank ? "userBanks" : "userDuties";
   let valid = false;
+  let failure: unknown;
   let base: { [key: string]: IndexItem[] } = { [systemKey]: [], [userKey]: [] };
   try {
     const data = await fetchRemoteJson<any>(
@@ -72,11 +73,12 @@ async function fromRepository(
         source,
       ),
     );
-    if (!Array.isArray(data[systemKey]) || !Array.isArray(data[userKey]))
+    if (!Array.isArray(data?.[systemKey]) || !Array.isArray(data?.[userKey]))
       throw new Error("索引格式无效");
     base = data;
     valid = true;
-  } catch {
+  } catch (error) {
+    failure = error;
     /* A repository can use directory discovery without a static index. */
   }
   if (bank) {
@@ -101,7 +103,9 @@ async function fromRepository(
       discover('banks'),
       discover('Question_bank/private/Question'),
     ]);
-    if (results.every(result => result.status === 'rejected')) throw new Error(`${source.name} 无法获取题库`);
+    if (results.every(result => result.status === 'rejected')) {
+      throw failure instanceof Error ? failure : new Error("无法获取题库索引和目录");
+    }
     return {
       systemBanks: results[0].status === 'fulfilled' ? results[0].value : [],
       userBanks: results[1].status === 'fulfilled' ? results[1].value : [],
@@ -146,11 +150,12 @@ async function fromRepository(
         /* Keep the remaining directories. */
       }
     }
-  } catch {
+  } catch (error) {
+    failure = error;
     /* A valid static index remains usable. */
   }
   if (!valid)
-    throw new Error(`${source.name} 无法获取${bank ? "题库" : "值班表"}`);
+    throw failure instanceof Error ? failure : new Error("无法获取值班表索引和目录");
   const names = new Set(base[userKey].map((item) => item.filename));
   return {
     [systemKey]: base[systemKey],
@@ -189,7 +194,7 @@ export async function fetchConfiguredIndex(
           ? (
               await sourceRequest<any>(
                 bank ? "bank-index.json" : "duty-index.json",
-                { base: source.url, token: source.token },
+                { base: source.url, token: source.token, account: "" },
               )
             ).data
           : await withTimeout(
@@ -207,11 +212,17 @@ export async function fetchConfiguredIndex(
   };
   const seen = new Set<string>();
   let valid = 0;
-  for (const result of results) {
-    if (result.status !== "fulfilled") continue;
-    const { source, data } = result.value;
-    if (!Array.isArray(data[systemKey]) || !Array.isArray(data[userKey]))
+  const failures: string[] = [];
+  for (const [position, result] of results.entries()) {
+    if (result.status !== "fulfilled") {
+      failures.push(`${sources[position].name}（${result.reason instanceof Error ? result.reason.message : "请求失败"}）`);
       continue;
+    }
+    const { source, data } = result.value;
+    if (!Array.isArray(data?.[systemKey]) || !Array.isArray(data?.[userKey])) {
+      failures.push(`${source.name}（索引格式无效）`);
+      continue;
+    }
     valid++;
     for (const key of [systemKey, userKey])
       for (const item of data[key] as BankIndexItem[]) {
@@ -265,7 +276,7 @@ export async function fetchConfiguredIndex(
         }
       }
   }
-  if (!valid) throw new Error("所有启用的数据来源均无法获取索引");
+  if (!valid) throw new Error(`无法获取${bank ? "题库" : "值班表"}索引：${failures.join("、")}`);
   if (bank) return selectBankVersions([
     ...output[systemKey].map(item => ({ item: item as BankIndexItem, section: 'systemBanks' as const })),
     ...output[userKey].map(item => ({ item: item as BankIndexItem, section: 'userBanks' as const })),

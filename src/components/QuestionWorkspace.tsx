@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react';
+import { memo, useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react';
 import { useKeyboard } from '../hooks/useKeyboard';
 import { useSafeArea } from '../hooks/useSafeArea';
 
@@ -27,6 +27,17 @@ interface Props {
 }
 
 const stepButton = 'px-4 py-2 rounded-lg bg-gray-100 text-gray-700 disabled:opacity-50 dark:bg-gray-700 dark:text-gray-200';
+
+const QuestionNumbers = memo(function QuestionNumbers({
+  questions, index, onSelect,
+}: Pick<Props, 'questions' | 'index' | 'onSelect'>) {
+  return questions.map(({ id, tone }, position) => (
+    <button type="button" key={id} onClick={() => onSelect(position)} aria-current={position === index ? 'step' : undefined}
+      className={`h-8 w-8 shrink-0 rounded text-xs font-medium ${position === index ? 'bg-blue-500 text-white' : numberStyles[tone]}`}>
+      {position + 1}
+    </button>
+  ));
+});
 
 export default function QuestionWorkspace({
   title, timer, backLabel, onBack, headerAction, footerCenter, footerAction,
@@ -79,12 +90,7 @@ export default function QuestionWorkspace({
           <div ref={navRef} className="mb-2 flex gap-1 overflow-x-auto scrollbar-hide"
             role="group" aria-label="选题"
             onWheel={(event) => { event.currentTarget.scrollLeft += event.deltaY; }}>
-            {questions.map(({ id, tone }, position) => (
-              <button type="button" key={id} onClick={() => onSelect(position)} aria-current={position === index ? 'step' : undefined}
-                className={`h-8 w-8 shrink-0 rounded text-xs font-medium ${position === index ? 'bg-blue-500 text-white' : numberStyles[tone]}`}>
-                {position + 1}
-              </button>
-            ))}
+            <QuestionNumbers questions={questions} index={index} onSelect={onSelect} />
           </div>
           <div className="mb-1 flex items-center justify-between gap-2">
             <button type="button" onClick={() => onSelect(index - 1)} disabled={index <= 0} className={stepButton}>上一题</button>

@@ -206,7 +206,7 @@ export function parseJsonDutyData(
 export function parseJsonDutyText(text: string, fileName: string): DutyParseResult {
   let data: JsonDutyScheduleData;
   try {
-    data = JSON.parse(text);
+    data = JSON.parse(text.replace(/^\uFEFF/, ''));
   } catch {
     throw new Error('JSON 格式无效');
   }

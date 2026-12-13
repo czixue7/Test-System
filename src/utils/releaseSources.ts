@@ -1,6 +1,8 @@
 import { repositorySources, updateSourcesFingerprint } from "../store/dataSourceStore";
 import { serviceSourceFor } from "./dataSourceRequest";
+import { isTauri } from "./env";
 import { fetchRemoteJson, releaseMetadataUrl } from "./remoteRepo";
+import { repositoryInfo } from "./sourceConfig";
 import { platformAsset } from "./updateAssets";
 export type ReleaseAsset = { name: string; browser_download_url: string };
 type RepositorySource = ReturnType<typeof repositorySources>[number];
@@ -69,18 +71,12 @@ const hashOf = (body: unknown): string | null =>
     ? normalizeHash(body.match(/hash[:\s]+([a-z0-9]+)/i)?.[1])
     : null;
 function parseReleases(data: any, entry: RepositorySource): Release[] {
-  const list: any[] =
-    entry.kind === "gitee"
-      ? Array.isArray(data?.releases)
-        ? data.releases
-        : []
-      : Array.isArray(data)
-        ? data
-        : [data];
+  const giteeWeb = entry.kind === "gitee" && Array.isArray(data?.releases);
+  const list: any[] = giteeWeb ? data.releases : Array.isArray(data) ? data : [data];
   return list
     .filter((item) => item && !item.draft && !item.prerelease)
     .map((item) => {
-      const gitee = entry.kind === "gitee";
+      const gitee = giteeWeb;
       const version = String(
         gitee ? (item.tag?.name ?? "") : (item.tag_name ?? item.version ?? ""),
       ).replace(/^v/, "");
@@ -120,6 +116,13 @@ const newer = (a: Release, b: Release) =>
 // 版本与构建完全一致时优先从 Gitee 下载；其余情况仍按版本/构建与来源顺序。
 const preferGiteeOnTie = (best: Release, current: Release) =>
   best.entry.kind === "gitee" || current.entry.kind !== "gitee" ? best : current;
+
+function metadataUrl(entry: RepositorySource) {
+  if (entry.kind !== "gitee" || isTauri()) return releaseMetadataUrl(entry);
+  const { owner, repo } = repositoryInfo(entry);
+  return `https://gitee.com/api/v5/repos/${owner}/${repo}/releases?per_page=100`;
+}
+
 export async function configuredRelease() {
   const entries = repositorySources(),
     fingerprint = updateSourcesFingerprint();
@@ -127,7 +130,7 @@ export async function configuredRelease() {
     throw new Error("没有启用的安装包更新来源，请在设置中添加或启用条目");
   const results = await Promise.allSettled(
     entries.map(async (entry) =>
-      parseReleases(await fetchRemoteJson(releaseMetadataUrl(entry), "repository"), entry),
+      parseReleases(await fetchRemoteJson(metadataUrl(entry), "repository"), entry),
     ),
   );
   if (fingerprint !== updateSourcesFingerprint())
@@ -135,8 +138,14 @@ export async function configuredRelease() {
   const releases = results.flatMap((result) =>
     result.status === "fulfilled" ? result.value : [],
   );
-  if (!releases.length)
-    throw new Error("所有启用的数据来源均未获取到有效更新信息");
+  if (!releases.length) {
+    const details = results.map((result, index) => {
+      if (result.status === "fulfilled") return `${entries[index].name}：无适用于当前平台的安装包`;
+      const detail = result.reason instanceof Error ? result.reason.message : String(result.reason);
+      return `${entries[index].name}：${detail}`;
+    });
+    throw new Error(`所有启用的数据来源均未获取到有效更新信息（${details.join("；")}）`);
+  }
   const primary = releases.reduce((best, current) => {
     const order = newer(current, best);
     if (order > 0) return current;

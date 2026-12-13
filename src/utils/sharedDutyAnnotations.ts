@@ -56,6 +56,38 @@ function groupItems<T>(items: T[], identity: (item: T) => string) {
 
 const shiftKey = (shift: DutyShift) => `shift/${shift.date}`;
 
+export function applyRoleOperation(
+  current: DutyAnnotation, before: DutyAnnotation, after: DutyAnnotation,
+): DutyAnnotation {
+  if (!current || !before || !after || Array.isArray(current) || Array.isArray(before) || Array.isArray(after)) return after;
+  const postKey = (post: DutyRoleAssignment['posts'][number]) => post.name || `\0${post.person}`;
+  const beforePosts = groupItems(before.posts, postKey);
+  const afterPosts = groupItems(after.posts, postKey);
+  const changed = new Set([...beforePosts.keys(), ...afterPosts.keys()].filter(key =>
+    comparablePosts(beforePosts.get(key)) !== comparablePosts(afterPosts.get(key)),
+  ));
+  return {
+    ...current,
+    leader: before.leader === after.leader ? current.leader : after.leader,
+    leaderLabel: before.leaderLabel === after.leaderLabel ? current.leaderLabel : after.leaderLabel,
+    shiftType: before.shiftType === after.shiftType ? current.shiftType : after.shiftType,
+    posts: [
+      ...current.posts.filter(post => !changed.has(postKey(post))),
+      ...after.posts.filter(post => changed.has(postKey(post))),
+    ],
+  };
+}
+
+function comparablePosts(posts: DutyRoleAssignment['posts'] = []) {
+  return JSON.stringify(posts.map(post => canonicalJson(post)).sort());
+}
+
+function referenceRow(duty: DutySchedule, key: string): DutyAnnotation {
+  if (key.startsWith('role/')) return (duty.sourceRoles ?? duty.roles ?? []).find(row => roleKey(row) === key) ?? null;
+  if (key.startsWith('drill/')) return (duty.sourceDrills ?? duty.drills ?? []).filter(row => drillKey(row) === key);
+  return duty.shifts.filter(row => shiftKey(row) === key);
+}
+
 function applyRows<T>(
   base: T[], values: Map<string, DutyAnnotation>, prefix: string, key: (row: T) => string,
 ): T[] {
@@ -66,11 +98,15 @@ function applyRows<T>(
   return [...base.filter(row => !changed.has(key(row))), ...replacement];
 }
 
-function effectiveEntries(state: SharedDutyState) {
+function effectiveEntries(state: SharedDutyState, duty?: DutySchedule) {
   const entries = new Map(Object.entries(state.snapshot?.entries ?? {}));
   for (const batch of state.pending) {
     for (const [key, change] of Object.entries(batch.changes)) {
-      entries.set(key, { version: batch.id, value: change.value });
+      const entry = entries.get(key);
+      const base = entry ? entry.value : duty ? referenceRow(duty, key) : change.before;
+      const value = key.startsWith('role/') && change.before !== undefined && base !== undefined
+        ? applyRoleOperation(base, change.before, change.value) : change.value;
+      entries.set(key, { version: batch.id, value });
     }
   }
   return entries;
@@ -79,7 +115,7 @@ function effectiveEntries(state: SharedDutyState) {
 export function dutyWithSharedAnnotations(duty: DutySchedule): DutySchedule {
   const shared = duty.sharedAnnotations;
   if (!shared) return duty;
-  const values = new Map([...effectiveEntries(shared)].map(([key, entry]) => [key, entry.value]));
+  const values = new Map([...effectiveEntries(shared, duty)].map(([key, entry]) => [key, entry.value]));
   return {
     ...duty,
     drills: applyRows(duty.sourceDrills ?? duty.drills ?? [], values, 'drill/', drillKey),
@@ -89,12 +125,13 @@ export function dutyWithSharedAnnotations(duty: DutySchedule): DutySchedule {
 }
 
 function differences<T extends DutyAnnotation>(
-  previous: Map<string, T>, next: Map<string, T>, changes: Map<string, DutyAnnotation>, empty: DutyAnnotation = null,
+  previous: Map<string, T>, next: Map<string, T>,
+  changes: Map<string, { before: DutyAnnotation; value: DutyAnnotation }>, empty: DutyAnnotation = null,
 ) {
   for (const key of new Set([...previous.keys(), ...next.keys()])) {
-    const before = previous.get(key);
-    const after = next.get(key);
-    if (before !== after && canonicalJson(before) !== canonicalJson(after)) changes.set(key, after ?? empty);
+    const before = previous.get(key) ?? empty;
+    const value = next.get(key) ?? empty;
+    if (before !== value && canonicalJson(before) !== canonicalJson(value)) changes.set(key, { before, value });
   }
 }
 
@@ -127,70 +164,8 @@ export function splitBatches(batch: SharedDutyBatch, size: number): SharedDutyBa
   return batches;
 }
 
-/**
- * 首次绑定发布表时，把本地表格与发布版本的差异整理成待提交修改。
- * 这里没有「上次发布基准」，三类内容都要比对；否则本地在绑定前做的改动
- * 既不会出现在待提交队列，也会在下次自动更新时被发布版本直接覆盖。
- * 班次每次都重新生成 id，比对时先去掉 id，避免仅 id 不同就判为改动。
- */
-export function diffAgainstPublished(
-  local: Pick<DutySchedule, 'drills' | 'roles' | 'shifts'>,
-  published: Pick<DutySchedule, 'drills' | 'roles' | 'shifts'>,
-  snapshot?: SharedDutySnapshot,
-): SharedDutyState {
-  const changes = new Map<string, DutyAnnotation>();
-  differences(groupItems(published.drills ?? [], drillKey), groupItems(local.drills ?? [], drillKey), changes);
-  differences(
-    new Map((published.roles ?? []).map(item => [roleKey(item), item])),
-    new Map((local.roles ?? []).map(item => [roleKey(item), item])), changes,
-  );
-  const stripIds = (rows: DutyShift[]) =>
-    groupItems(rows.map(({ id: _id, ...rest }) => rest as DutyShift), shiftKey);
-  const before = stripIds(published.shifts ?? []);
-  const after = stripIds(local.shifts ?? []);
-  const values = groupItems(local.shifts ?? [], shiftKey);
-  for (const key of new Set([...before.keys(), ...after.keys()])) {
-    // 比较时两边都去掉 id（解析时会重新生成），保存的修改值仍保留本地行的完整内容。
-    if (canonicalJson(before.get(key)) !== canonicalJson(after.get(key))) {
-      changes.set(key, values.get(key) ?? []);
-    }
-  }
-  const batch = batchFor(changes, { snapshot, pending: [] });
-  return { snapshot, pending: batch ? splitBatches(batch, 200) : [] };
-}
-
-export function initialSharedAnnotations(duty: DutySchedule): SharedDutyState {
-  const shared: SharedDutyState = { pending: [] };
-  if (!duty.locallyEdited) return shared;
-  const changes = new Map<string, DutyAnnotation>();
-  if (duty.sourceDrills) differences(
-    groupItems(duty.sourceDrills, drillKey), groupItems(duty.drills ?? [], drillKey), changes,
-  );
-  if (duty.sourceRoles) differences(
-    new Map(duty.sourceRoles.map(item => [roleKey(item), item])),
-    new Map((duty.roles ?? []).map(item => [roleKey(item), item])), changes,
-  );
-  const swappedDates = new Set(duty.shifts.filter(shift => shift.originDate || shift.originGroup)
-    .flatMap(shift => [shift.date, shift.originDate]).filter((date): date is string => !!date));
-  if (swappedDates.size) {
-    for (const [key, shifts] of groupItems(duty.shifts, shiftKey)) {
-      if (swappedDates.has(shifts[0].date)) changes.set(key, shifts);
-    }
-  }
-  const batch = batchFor(changes, shared);
-  return batch ? { pending: [batch] } : shared;
-}
-
-export function preserveSharedAnnotations(duty: DutySchedule, filename: string) {
-  return duty.sharedAnnotations ?? (duty.locallyEdited && sharedDutyReference(filename)
-    ? initialSharedAnnotations(duty) : undefined);
-}
-
-export function queueSharedAnnotations(
-  duty: DutySchedule, updates: Partial<DutySchedule>, shared: SharedDutyState, basis?: DutySchedule,
-) {
-  const current = basis ?? dutyWithSharedAnnotations({ ...duty, sharedAnnotations: shared });
-  const changes = new Map<string, DutyAnnotation>();
+function editedRows(current: DutySchedule, updates: Partial<DutySchedule>) {
+  const changes = new Map<string, { before: DutyAnnotation; value: DutyAnnotation }>();
   if ('drills' in updates) differences(
     groupItems(current.drills ?? [], drillKey), groupItems(updates.drills ?? [], drillKey), changes,
   );
@@ -199,6 +174,53 @@ export function queueSharedAnnotations(
     new Map((updates.roles ?? []).map(item => [roleKey(item), item])), changes,
   );
   if (updates.shifts) differences(groupItems(current.shifts, shiftKey), groupItems(updates.shifts, shiftKey), changes, []);
-  const batch = batchFor(changes, basis ? basis.sharedAnnotations ?? { pending: [] } : shared);
+  return changes;
+}
+
+function localEditsOf(duty: DutySchedule) {
+  if (duty.localDutyEdits) return duty.localDutyEdits;
+  if (duty.sourceFilename || !duty.locallyEdited) return undefined;
+  // 旧本地表只能和导入时保存的同一份底表比对，不能拿新版发布表猜测用户的编辑。
+  return Object.fromEntries(editedRows({
+    ...duty, drills: duty.sourceDrills, roles: duty.sourceRoles,
+  }, {
+    ...(duty.sourceDrills ? { drills: duty.drills } : {}),
+    ...(duty.sourceRoles ? { roles: duty.roles } : {}),
+  }));
+}
+
+export function recordLocalDutyEdits(duty: DutySchedule, updates: Partial<DutySchedule>, basis = duty) {
+  const changes = editedRows(basis, updates);
+  if (!changes.size) return duty.localDutyEdits;
+  const edits = { ...localEditsOf(duty) };
+  for (const [key, change] of changes) {
+    const before = edits[key] ? edits[key].before : change.before;
+    if (canonicalJson(before) === canonicalJson(change.value)) delete edits[key];
+    else edits[key] = { before, value: change.value };
+  }
+  return edits;
+}
+
+export function preserveSharedAnnotations(duty: DutySchedule, filename: string, snapshot?: SharedDutySnapshot) {
+  if (!sharedDutyReference(filename)) return duty.sharedAnnotations;
+  if (duty.sharedAnnotations) return duty.sharedAnnotations;
+  const shared: SharedDutyState = { snapshot, pending: [] };
+  const changes = new Map(Object.entries(localEditsOf(duty) ?? {}).map(([key, edit]) => [key, edit.value]));
+  const batch = batchFor(changes, shared);
+  return batch ? { ...shared, pending: splitBatches(batch, 200) } : shared;
+}
+
+export function queueSharedAnnotations(
+  duty: DutySchedule, updates: Partial<DutySchedule>, shared: SharedDutyState, basis?: DutySchedule,
+) {
+  const current = basis ?? dutyWithSharedAnnotations({ ...duty, sharedAnnotations: shared });
+  const edits = editedRows(current, updates);
+  const batch = batchFor(new Map([...edits].map(([key, edit]) => [key, edit.value])),
+    basis ? basis.sharedAnnotations ?? { pending: [] } : shared);
+  if (batch) for (const [key, edit] of edits) {
+    const entry = shared.snapshot?.entries[key];
+    batch.changes[key].before = edit.before;
+    batch.changes[key].reference = entry ? entry.value : referenceRow(duty, key);
+  }
   return batch ? { ...shared, pending: [...shared.pending, batch] } : shared;
 }

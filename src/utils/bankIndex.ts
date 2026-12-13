@@ -25,9 +25,12 @@ export interface BankUpdateInfo {
  * 获取题库索引文件
  * 合并已启用来源的静态索引和动态目录，同仓库镜像去重。
  */
-export async function fetchBankIndex(): Promise<BankIndex | null> {
+export async function fetchBankIndex(onError?: (message: string) => void): Promise<BankIndex | null> {
   try { return await fetchConfiguredIndex('bank'); }
-  catch (error) { console.error('Failed to fetch configured index:', error); return null; }
+  catch (error) {
+    onError?.(error instanceof Error ? error.message : '无法获取题库索引');
+    return null;
+  }
 }
 
 /**

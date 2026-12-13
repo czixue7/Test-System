@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createRoleDrafts, renameRoleDraft, finishRoleEdits, applyDutyRoleEdits, dutyLeaderLabel } from '../src/utils/dutyRoleEdits';
+import { removeRoleLabel, createRoleDrafts, renameRoleDraft, finishRoleEdits, applyDutyRoleEdits, dutyLeaderLabel } from '../src/utils/dutyRoleEdits';
 import type { DutyRoleAssignment } from '../src/types';
 const roles: DutyRoleAssignment[] = [
   { date: '2026-10-21', group: 'C', shiftType: 'night', leader: '张三', posts: [{ name: '配电', person: '李四' }, { name: '暖通', person: '王五' }] },
@@ -42,3 +42,14 @@ const clearedTable = applyDutyRoleEdits(roles, roles[0].date, clearedEdits.roles
 assert.deepEqual(clearedTable.find(role => role.date === '2026-10-22')!.posts.map(post => post.name), ['配电', '暖通'], '其他日期不受清空影响');
 console.log('✓ 岗位统一改名：全部日期/班组、值班长名称、姓名仅当天、交换名称不串改、草稿隔离与空名称校验');
 console.log('✓ 空岗位名：人员保留在名单中、不触发整表改名、其他日期不受影响');
+
+const [single] = createRoleDrafts([roles[0]]);
+const kept = removeRoleLabel(single, 0);
+assert.deepEqual(kept.posts[0], { name: '', person: '李四', originalName: '' });
+assert.equal(finishRoleEdits([kept]).roles[0].posts.find(p => p.person === '李四')?.name, '');
+assert.equal(finishRoleEdits([kept]).renames.length, 0);
+const multi = { ...single, posts: [...single.posts, {name:'做表',person:'李四',originalName:'做表'}] };
+assert.deepEqual(removeRoleLabel(multi, 0).posts.filter(p => p.person === '李四').map(p => p.name), ['做表']);
+const duplicate = { ...single, posts: [...single.posts, {...single.posts[0],person:'其他成员'}] };
+assert.equal(renameRoleDraft([duplicate],0,0,'')[0].posts[2].name,'配电');
+console.log('✓ 移除最后一个标签保留姓名，清空同名标签不影响他人');

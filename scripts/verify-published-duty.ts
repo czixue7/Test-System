@@ -40,6 +40,7 @@ globalThis.fetch = (async (input: any, init: RequestInit = {}) => {
   assert.equal(init.method ?? 'GET', 'GET');
   assert(!init.body && !url.includes('/sync/') && !url.includes('unused-personal-space'));
   if (url.endsWith('/duty-index.json')) return Response.json({ systemDuties: [], userDuties: [item] });
+  if (url.includes('/api/v1/duty-shared/sheet/')) return Response.json({ revision: 0, entries: {} });
   assert(url.startsWith(`${base}/files/duty/`));
   return new Response(new Uint8Array(binary));
 }) as typeof fetch;
@@ -108,7 +109,7 @@ await assert.rejects(downloadPublishedDuty({ ...jsonItem, sha: '0'.repeat(64) },
 assert(duties.getState().duties.some(d => d.id === original.id && dutyWithSharedAnnotations(d).drills?.some(drill => drill.name === localDrill.name)));
 
 // An unbound import, including one created before source baselines, must update in place.
-const { autoUpdateDuties } = await import('../src/utils/dutyAutoUpdate');
+const { autoUpdateDuties, bindUnlinkedDuties } = await import('../src/utils/dutyAutoUpdate');
 const { useToastStore } = await import('../src/components/Toast');
 const updatedRoles = [{ date: '2026-11-28', group: 'C', shiftType: 'night', posts: [
   { name: '(整层)四层', person: '赵锐', kind: 'patrol' },
@@ -119,7 +120,7 @@ const staleRoles = [{ date: '2026-11-28', group: 'C', shiftType: 'night', posts:
 binary = new TextEncoder().encode(JSON.stringify({ ...data, name: item.name, roles: updatedRoles }));
 item = { ...jsonItem, name: item.name, sha: await contentHash(binary) };
 const stale = { ...original, name: item.name, sourceSha: undefined, sourceType: undefined,
-  sourceFilename: undefined, sourceRoles: undefined, locallyEdited: undefined,
+  sourceFilename: undefined, sourceRoles: undefined, locallyEdited: true, sharedAnnotations: undefined,
   roles: structuredClone(staleRoles) as typeof original.roles };
 duties.setState({ duties: [stale] });
 assert.deepEqual(await autoUpdateDuties(), { updated: 1, failed: 0 });
@@ -129,11 +130,12 @@ const currentRoles = current.roles || [];
 assert(currentRoles.some(role => role.date === '2026-11-28' && role.posts.some(post => post.person === '赵锐')));
 assert(!currentRoles.some(role => role.posts.some(post => post.person === '旧人员')), '旧岗位不得残留');
 assert.equal(current.sourceSha, item.sha);
+assert.deepEqual(current.sharedAnnotations?.pending, [], '旧表的岗位差异不应进入审批队列');
 
 // Recover an update that recorded its SHA while leaving old roles on screen.
 duties.setState({ duties: [{ ...current, roles: stale.roles }] });
 requests = [];
-assert.deepEqual(await autoUpdateDuties(), { updated: 1, failed: 0 });
+assert.deepEqual(await autoUpdateDuties(), { updated: 0, failed: 0 });
 assert(requests.every(request => request.url.endsWith('/duty-index.json')), 'Recovery must reuse the saved baseline without downloading again');
 assert(!(duties.getState().duties[0].roles || []).some(role => role.posts.some(post => post.person === '旧人员')), 'Recovery must replace stale roles');
 const toastCount = useToastStore.getState().toasts.length;
@@ -141,4 +143,50 @@ binary = new TextEncoder().encode(JSON.stringify({ ...data, name: item.name, des
 item = { ...item, sha: await contentHash(binary) };
 assert.deepEqual(await autoUpdateDuties(), { updated: 0, failed: 0 });
 assert.equal(useToastStore.getState().toasts.length, toastCount, 'No success toast for metadata-only changes');
+
+// Production startup uses bindUnlinkedDuties before polling for updates.
+duties.setState({ duties: [stale] });
+assert.equal(await bindUnlinkedDuties(), 1);
+const bound = duties.getState().duties[0];
+assert.equal(bound.shifts[0].personInCharge, data.shifts[0].personInCharge);
+assert.equal(bound.shifts[0].date, data.shifts[0].date, '绑定时须直接保存新底表班次');
+assert.deepEqual(bound.sharedAnnotations?.pending, []);
+assert(!JSON.stringify(dutyWithSharedAnnotations(bound)).includes('旧人员'));
+
+const baselineRoles = structuredClone(staleRoles) as typeof original.roles;
+const legacyEdit = { date: '2026-12-08', group: 'C', name: '旧版本保存过的演练' };
+duties.setState({ duties: [{ ...stale, sourceRoles: baselineRoles,
+  sourceDrills: stale.drills ?? [], drills: [...(stale.drills ?? []), legacyEdit] }] });
+assert.equal(await bindUnlinkedDuties(), 1);
+assert.deepEqual(duties.getState().duties[0].sharedAnnotations?.pending.flatMap(batch => Object.keys(batch.changes)),
+  ['drill/2026-12-08/C'], '只迁移可由原始本地底表确认的旧编辑');
+
+// A local edit is recorded when the user saves it, before the published file is known.
+duties.setState({ duties: [stale] });
+const draft = { date: '2026-12-09', group: 'C', name: '用户保存的演练' };
+const undone = { ...draft, date: '2026-12-10', name: '已撤销的演练' };
+duties.getState().updateDuty(stale.id, { drills: [...(stale.drills ?? []), draft, undone] });
+duties.getState().updateDuty(stale.id, { drills: [...(stale.drills ?? []), draft] });
+assert.equal(await bindUnlinkedDuties(), 1);
+const edited = duties.getState().duties[0];
+const pending = edited.sharedAnnotations?.pending;
+assert.deepEqual(pending?.flatMap(batch => Object.keys(batch.changes)), ['drill/2026-12-09/C']);
+assert.equal(edited.localDutyEdits, undefined);
+assert(dutyWithSharedAnnotations(edited).drills?.some(row => row.name === draft.name));
+assert(edited.drills?.some(row => row.name === data.drills[0].name), '底表只保存发布数据');
+
+// Publishing a changed JSON updates the reference without adding an approval.
+const next = { ...data, name: item.name,
+  shifts: [{ ...data.shifts[0], personInCharge: '发布方更新的班次' }],
+  roles: updatedRoles.map(role => ({ ...role, posts: [{ ...role.posts[0], person: '发布方更新的岗位' }] })) };
+binary = new TextEncoder().encode(JSON.stringify(next));
+item = { ...item, sha: await contentHash(binary) };
+assert.deepEqual(await autoUpdateDuties(), { updated: 1, failed: 0 });
+const refreshed = duties.getState().duties[0];
+assert.deepEqual(refreshed.sharedAnnotations?.pending, pending, '发布更新不创建标注');
+const overlay = dutyWithSharedAnnotations(refreshed);
+assert.equal(overlay.shifts[0].personInCharge, '发布方更新的班次');
+assert(overlay.roles?.some(row => row.posts.some(post => post.person === '发布方更新的岗位')));
+assert(overlay.drills?.some(row => row.name === draft.name));
+console.log('✓ 旧本地底表不会误入审批；仅保存过且未撤销的标注进入队列；发布更新先替换底表再叠加标注');
 console.log(`✓ Published Excel: ${local.shifts.length} shifts, ${local.drills?.length ?? 0} drills, ${local.roles?.length ?? 0} roles; local/remote parsing, authenticated GET, no sync storage, unchanged reuse and invalid-file protection`);

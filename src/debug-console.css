@@ -44,7 +44,7 @@
 .debug-level-filter[aria-pressed="true"] { background: var(--dbg-hover); color: var(--dbg-blue); }
 .debug-level-filter--error { color: var(--dbg-red); }
 .debug-level-filter--warn { color: var(--dbg-warn); }
-.debug-console-content { flex: 1; min-height: 0; overflow: auto; border-top: 1px solid var(--dbg-border); overscroll-behavior: contain; scrollbar-gutter: stable; }
+.debug-console-content { flex: 1; min-height: 0; overflow: auto; border-top: 1px solid var(--dbg-border); overscroll-behavior: contain; }
 .debug-console-content details { border-bottom: 1px solid var(--dbg-border); }
 .debug-console-content summary { position: relative; cursor: pointer; list-style: none; display: grid; grid-template-columns: 64px 36px minmax(0, 1fr) auto; align-items: center; gap: 7px; padding: 7px 12px 7px 23px; min-height: 34px; font: 11px/1.5 ui-monospace, Consolas, monospace; }
 .debug-console-content summary::-webkit-details-marker { display: none; }

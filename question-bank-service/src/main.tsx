@@ -11,6 +11,7 @@ import RequestHistory, { type RecordRow } from "./RequestHistory";
 import MountTypeSelect from "./MountTypeSelect";
 import AccountAdmin from "./AccountAdmin";
 import DutyApprovals from "./DutyApprovals";
+import DutyRules from "./DutyRules";
 import ClientActivity, { type ActiveFetch } from "./ClientActivity";
 
 type Bucket = {
@@ -52,7 +53,8 @@ const tabs = [
   ["config", "API 配置", "04"],
   ["accounts", "账户", "05"],
   ["approvals", "审核", "06"],
-  ["clients", "客户端", "07"],
+  ["rules", "值班规则", "07"],
+  ["clients", "客户端", "08"],
 ] as const;
 function Chart({
   bins,
@@ -332,7 +334,7 @@ function App() {
           </select>
         </div>
       </div>
-      <main className={directoryTab ? "publish-workspace" : tab === "clients" ? "client-workspace" : "traffic-workspace"}>
+      <main className={directoryTab ? "publish-workspace" : tab === "traffic" ? "traffic-workspace" : tab === "clients" ? "client-workspace" : tab === "rules" ? "rules-workspace" : "admin-workspace"}>
         <header>
           <div>
             <h1>{tabs.find((t) => t[0] === tab)?.[1]}{tab === "traffic" && !desktop && <small className="preview-badge">预览</small>}</h1>
@@ -537,6 +539,7 @@ function App() {
         <div hidden={tab !== "config"}><APIConfigEditor enabled={desktop} /></div>
         <div hidden={tab !== "accounts"}>{desktop ? <AccountAdmin /> : <section className="panel"><h2>账户管理</h2><p className="hint">账户管理需在桌面端使用。</p></section>}</div>
         <div hidden={tab !== "approvals"}>{desktop ? <DutyApprovals /> : <section className="panel"><h2>修改审核</h2><p className="hint">修改审核需在桌面端使用。</p></section>}</div>
+        <div hidden={tab !== "rules"}>{desktop ? running ? <DutyRules visible={tab === "rules"} /> : <section className="panel">请先启动服务，再读取发布排班表。</section> : <section className="panel"><h2>值班规则</h2><p className="hint">值班规则需在桌面端使用。</p></section>}</div>
         {tab === "clients" && <ClientActivity running={running} active={snapshot?.activeFetches ?? []} records={snapshot?.metrics.records ?? []} />}
         {tab === "traffic" && (
           <>

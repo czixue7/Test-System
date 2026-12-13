@@ -109,3 +109,18 @@ assert.equal((await checkUpdate()).hasUpdate,false,'当前字母构建不能被�
 serveBuild(nextBuild);
 assert.equal((await checkUpdate()).hasUpdate,true);
 console.log('✓ 构建号同日从 A 开始：同 A 不误报、同 B 更新，跨日仍更大，大小写等价');
+
+store.getState().saveSource({id:'gitee-build',kind:'gitee',name:'Gitee',url:'https://gitee.com/test/repo',token:'',enabled:true});
+globalThis.fetch = async input => {
+  const url = new URL(String(input));
+  if (url.host === 'api.github.com') return new Response(null, { status: 403 });
+  assert.equal(url.href, 'https://gitee.com/api/v5/repos/test/repo/releases?per_page=100');
+  return Response.json([{
+    tag_name: currentTag, body: `hash:${CURRENT_VERSION_HASH}`,
+    assets: [{ name: 'app_arm64.apk', browser_download_url: 'https://gitee.com/test/repo/releases/download/current/app.apk' }],
+  }]);
+};
+assert.equal((await configuredRelease()).source, 'gitee');
+assert.equal((await checkUpdate()).hasUpdate, false);
+globalThis.fetch = async () => new Response(null, { status: 403 });
+await assert.rejects(configuredRelease(), /GitHub：HTTP 403.*Gitee：HTTP 403/);

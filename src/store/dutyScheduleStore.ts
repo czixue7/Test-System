@@ -1,7 +1,7 @@
 import { create } from 'zustand';
-import { DutySchedule, SharedDutyBatch, SharedDutyDecision, SharedDutySnapshot, SharedDutyState } from '../types';
+import { DutyAnnotation, DutySchedule, SharedDutyBatch, SharedDutyDecision, SharedDutySnapshot, SharedDutyState } from '../types';
 import { getStoreValue, setStoreValue } from '../utils/tauriStore';
-import { diffAgainstPublished, initialSharedAnnotations, queueSharedAnnotations, rebaseDutyAfterRollback, sharedDutyReference } from '../utils/sharedDutyAnnotations';
+import { preserveSharedAnnotations, queueSharedAnnotations, rebaseDutyAfterRollback, recordLocalDutyEdits, sharedDutyReference } from '../utils/sharedDutyAnnotations';
 import { canonicalJson } from '../utils/dataSyncMerge';
 import { DUTY_PARSER_VERSION } from '../utils/dutyParsers/types';
 import { useToastStore } from '../components/Toast';
@@ -53,17 +53,19 @@ interface DutyScheduleState {
     filename: string
   ) => string;
   updateDuty: (id: string, updates: Partial<DutySchedule>, basis?: DutySchedule) => void;
-  /** 把未绑定来源的本地值班表绑定到云端同名发布表，并把两边差异作为待提交修改 */
+  /** 采用云端发布表作为底表，再应用明确记录的用户编辑。 */
   bindDutyToSource: (
     id: string,
-    patch: Pick<DutySchedule, 'sourceFilename' | 'sourceType' | 'sourceSha' | 'sourceDrills' | 'sourceRoles' | 'parsedVersion'>,
-    published: Pick<DutySchedule, 'drills' | 'roles' | 'shifts'>,
+    patch: Pick<DutySchedule, 'sourceFilename' | 'sourceType' | 'sourceSha' | 'parsedVersion'>,
+    published: Omit<DutySchedule, 'id' | 'createdAt' | 'updatedAt'>,
     snapshot?: SharedDutySnapshot
   ) => void;
   /** 标记某批修改已提交管理员审核，后续轮询不再重发 */
   markSharedDutyApproval: (id: string, batchId: string, approvalId: string) => void;
   /** 用最新待审列表清理已批复的批次：批复后不再出现在队列里的批次从待提交中移除 */
-  syncSharedDutyApprovals: (id: string, activeIds: string[]) => void;
+  syncSharedDutyApprovals: (id: string, filename: string, checkedIds: string[], activeIds: string[],
+    adjusted?: Record<string, Record<string, DutyAnnotation>>,
+    adjustedBefore?: Record<string, Record<string, DutyAnnotation>>) => void;
   receiveSharedDuty: (id: string, filename: string, snapshot: SharedDutySnapshot, batch?: { id: string; conflict: boolean }, read?: { basis?: SharedDutySnapshot }) => void;
   setSharedDutyError: (id: string, filename: string, error: string) => void;
   resolveSharedDutyConflict: (id: string, keepLocal: boolean) => void;
@@ -153,13 +155,16 @@ export const useDutyScheduleStore = create<DutyScheduleState>()(
           const newDuties = state.duties.map((d) => {
             if (d.id !== id) return d;
             if (sharedDutyReference(d.sourceFilename) && ['drills', 'roles', 'shifts'].some(key => key in updates)) {
-              const shared = d.sharedAnnotations ?? initialSharedAnnotations(d);
+              const shared = d.sharedAnnotations ?? { pending: [] };
               const next = queueSharedAnnotations(d, updates, shared, basis);
               const { drills: _drills, roles: _roles, shifts: _shifts, ...metadata } = updates;
               return next === d.sharedAnnotations && !Object.keys(metadata).length ? d
                 : { ...d, ...metadata, sharedAnnotations: next, updatedAt: new Date().toISOString() };
             }
-            return { ...d, ...updates, locallyEdited: true, updatedAt: new Date().toISOString() };
+            return {
+              ...d, ...updates, localDutyEdits: recordLocalDutyEdits(d, updates, basis),
+              locallyEdited: true, updatedAt: new Date().toISOString(),
+            };
           });
           saveDuties(newDuties);
           return { duties: newDuties };
@@ -169,18 +174,22 @@ export const useDutyScheduleStore = create<DutyScheduleState>()(
       bindDutyToSource: (id, patch, published, snapshot) => {
         set((state) => {
           const newDuties = state.duties.map((d) => {
-            if (d.id !== id) return d;
-            // 基准换成发布版本；本地表格（绑定前的数据）与发布版不一致的行全部转为待提交修改。
-            const shared = diffAgainstPublished(
-              { drills: d.drills ?? d.sourceDrills ?? [], roles: d.roles ?? d.sourceRoles ?? [], shifts: d.shifts },
-              published,
-              snapshot,
-            );
+            if (d.id !== id || d.sourceFilename || !patch.sourceFilename) return d;
             return {
               ...d,
+              ...published,
               ...patch,
-              sharedAnnotations: shared,
-              locallyEdited: shared.pending.length > 0,
+              // 发布端删掉可选字段时，旧本地值也应清掉。
+              description: published.description,
+              drills: published.drills,
+              roles: published.roles,
+              weekDrills: published.weekDrills,
+              tagColors: published.tagColors,
+              sourceDrills: published.drills,
+              sourceRoles: published.roles,
+              sharedAnnotations: preserveSharedAnnotations(d, patch.sourceFilename, snapshot),
+              localDutyEdits: undefined,
+              locallyEdited: false,
               updatedAt: new Date().toISOString(),
             };
           });
@@ -201,22 +210,34 @@ export const useDutyScheduleStore = create<DutyScheduleState>()(
         });
       },
 
-      syncSharedDutyApprovals: (id, activeIds) => {
-        const duty = get().getDuty(id);
-        if (!duty?.sourceFilename) return;
-        updateShared(id, duty.sourceFilename, (_d, shared) => {
+      syncSharedDutyApprovals: (id, filename, checkedIds, activeIds, adjusted = {}, adjustedBefore = {}) => {
+        updateShared(id, filename, (_d, shared) => {
           if (!shared) return shared;
-          const settled = shared.pending.filter((batch) => batch.submitted && !activeIds.includes(batch.submitted));
-          if (!settled.length) return shared;
+          const active = new Set(activeIds);
+          const settled = new Set(checkedIds.filter(approvalId => !active.has(approvalId)));
+          if (!shared.pending.some(batch => batch.submitted && (settled.has(batch.submitted) || adjusted[batch.submitted]))) return shared;
           // 批复结果由共享快照的 `decisions` 处理并提示；这里只兜底清掉已结束的批次。
           const known = new Set(shared.decided ?? []);
           const { pending, handled, rejected } = applyDecisions(
             shared.pending, shared.snapshot?.decisions ?? [], known,
           );
-          const rest = pending.filter((batch) => !settled.some((item) => item.id === batch.id));
-          // 旧版服务台不记录批复结果：队列里没了但没有任何结果时，也要提示一次并撤回改动。
+          const rest = pending.filter(batch => !batch.submitted || !settled.has(batch.submitted)).map(batch => {
+            if (!batch.submitted) return batch;
+            const values = adjusted[batch.submitted];
+            if (!values) return batch;
+            const before = adjustedBefore[batch.submitted] ?? {};
+            const changes = Object.fromEntries(Object.entries(batch.changes)
+              .filter(([key]) => Object.prototype.hasOwnProperty.call(values, key))
+              .map(([key, change]) => [key, {
+                ...change, value: values[key],
+                ...(Object.prototype.hasOwnProperty.call(before, key) ? { before: before[key] } : {}),
+              }]));
+            return canonicalJson(changes) === canonicalJson(batch.changes) ? batch : { ...batch, changes };
+          });
+          if (!handled && rest.length === shared.pending.length && rest.every((batch, index) => batch === shared.pending[index])) return shared;
+          // 手工删除没有批复结果，只同步待审状态。
           if (!rejected && rest.length !== pending.length) {
-            useToastStore.getState().addToast('管理员已处理你的提交，已同步为共享版本', 'info', 5000);
+            useToastStore.getState().addToast('提交已移出待审列表，已同步审批状态', 'info', 5000);
           }
           return {
             ...shared,
@@ -228,8 +249,8 @@ export const useDutyScheduleStore = create<DutyScheduleState>()(
       },
 
       receiveSharedDuty: (id, filename, snapshot, batch, read) => {
-        updateShared(id, filename, (d, current) => {
-          const shared = current ?? initialSharedAnnotations(d);
+        updateShared(id, filename, (_d, current) => {
+          const shared = current ?? { pending: [] };
           if (read && read.basis !== shared.snapshot) return current;
           const replace = !shared.snapshot || snapshot.revision > shared.snapshot.revision
             || (read && canonicalJson(snapshot) !== canonicalJson(shared.snapshot));
@@ -289,6 +310,8 @@ export const useDutyScheduleStore = create<DutyScheduleState>()(
               ? {
                   ...d,
                   ...updates,
+                  localDutyEdits: sharedDutyReference(updates.sourceFilename ?? d.sourceFilename)
+                    ? undefined : d.localDutyEdits,
                   sourceSha: sha,
                   sourceDrills: published.drills,
                   sourceRoles: published.roles,
@@ -321,7 +344,7 @@ function updateShared(
   const state = useDutyScheduleStore.getState();
   const duty = state.getDuty(id);
   if (!duty || duty.sourceFilename !== filename) return;
-  const shared = update(duty, duty.sharedAnnotations ?? initialSharedAnnotations(duty));
+  const shared = update(duty, duty.sharedAnnotations);
   if (!shared || shared === duty.sharedAnnotations) return;
   const duties = state.duties.map(item => item.id === id ? { ...item, sharedAnnotations: shared } : item);
   useDutyScheduleStore.setState({ duties });

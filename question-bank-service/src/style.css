@@ -32,8 +32,8 @@
   --scroll-thumb: #536678;
   --scroll-hover: #8aabbb;
 }
-* { box-sizing: border-box; scrollbar-width: none; scrollbar-gutter: auto; }
-*::-webkit-scrollbar { width: 0; height: 0; display: none; }
+* { box-sizing: border-box; }
+
 html, body, #root { height: 100%; margin: 0; overflow: hidden; }
 body { background: var(--bg); }
 button, input, select { font: inherit; }
@@ -362,15 +362,6 @@ td small { display: block; margin-top: 4px; font-size: 10px; }
 .request-headers > div { display: grid; grid-template-columns: minmax(110px, 1fr) minmax(0, 2fr); gap: 8px; padding: 5px 0; }
 .request-headers dt, .request-headers dd { margin: 0; overflow-wrap: anywhere; }
 .request-detail-note { margin: 16px 0 0; font-size: 11px; color: var(--traffic-muted); }
-/* All scrollbar chrome is a fixed portal. It never takes width, height, margin or gutter from a pane. */
-[data-overlay-scrollbars] { position: fixed; inset: 0; z-index: 100; pointer-events: none; contain: layout style; }
-.overlay-scrollbar { position: absolute; pointer-events: auto; touch-action: none; border-radius: 8px; outline: 0; opacity: .5; transition: opacity .15s, background .15s; }
-.overlay-scrollbar:hover, .overlay-scrollbar:focus-visible, .overlay-scrollbar.is-dragging { opacity: 1; background: color-mix(in srgb, var(--scroll-thumb) 12%, transparent); }
-.overlay-scrollbar-thumb { position: absolute; display: block; background: var(--scroll-thumb); border-radius: 10px; }
-.axis-y .overlay-scrollbar-thumb { left: 2px; width: 4px; }
-.axis-x .overlay-scrollbar-thumb { top: 2px; height: 4px; }
-.overlay-scrollbar:hover .overlay-scrollbar-thumb, .overlay-scrollbar:focus-visible .overlay-scrollbar-thumb, .overlay-scrollbar.is-dragging .overlay-scrollbar-thumb { background: var(--scroll-hover); }
-.overlay-scrollbar:focus-visible { box-shadow: 0 0 0 1px var(--accent); }
 .api-config-panel { max-width: 1050px; }
 .api-space-controls { display: flex; align-items: flex-end; gap: 12px; margin-bottom: 24px; }
 .api-space-controls > label { flex: 1; max-width: 520px; }
@@ -456,3 +447,65 @@ td small { display: block; margin-top: 4px; font-size: 10px; }
   .request-detail { position: sticky; left: 0; width: calc(100vw - 92px); }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+/* §3.6 主导航与管理页共用紧凑间距，流量页保留独立的图表及滚动区。 */
+@media (min-width: 761px) {
+  .app-bar { height: 48px; padding: 0 16px; gap: 16px; }
+  .app-bar nav { min-width: 0; overflow-x: auto; gap: 2px; }
+  .app-bar nav button { padding: 6px 8px; gap: 5px; }
+  .sidebar-bottom { gap: 10px; }
+  main { padding: 12px 16px; }
+  main > header { margin-bottom: 10px; }
+  main > header h1 { font-size: 18px; margin: 0; }
+  main > header button { padding: 5px 10px; }
+  main > .notice { padding: 6px 10px; margin-bottom: 8px; }
+}
+@media (min-width: 761px) and (max-width: 1080px) {
+  .app-bar nav button svg, .app-bar .brand-mark { display: none; }
+  .app-bar { padding-inline: 12px; gap: 12px; }
+  .app-bar nav button { padding-inline: 6px; }
+}
+.admin-workspace .panel { padding: 12px; margin-bottom: 10px; }
+.admin-workspace .panel-head { margin-bottom: 8px; }
+.admin-workspace .table-wrap { overscroll-behavior: auto; }
+.admin-workspace :is(td, th) { padding: 6px 8px; }
+
+/* §2.1 保留操作栏，让当前分类使用剩余高度，窄窗仍可滚动整个页面。 */
+.rules-workspace { display: flex; flex-direction: column; }
+.rules-workspace > :not([hidden]) { flex-shrink: 0; }
+.rules-workspace > div:not([hidden], .notice) { flex: 1 0 340px; min-height: 0; display: flex; flex-direction: column; min-width: 0; }
+.rules-panel { flex: 1; display: flex; flex-direction: column; gap: 8px; padding: 12px; margin: 0; min-height: 0; }
+.rules-toolbar, .rules-views { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.rules-toolbar select { flex: 1; min-width: 160px; }
+.rules-toolbar small { color: var(--traffic-muted); margin-inline: 4px; }
+.rules-panel :is(input, select, button) { min-height: 28px; padding: 4px 8px; font-size: 12px; border-radius: 5px; }
+.rules-panel select { padding-right: 26px; }
+.rules-panel :is(.hint, .notice) { margin: 0; font-size: 12px; color: var(--traffic-muted); }
+.rules-panel .notice.error { color: #c55750; }
+.rules-panel .quiet { color: var(--text); }
+.rules-views { border-bottom: 1px solid var(--line); gap: 4px; }
+.rules-views button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; padding: 6px 10px; }
+.rules-views button[aria-pressed=true] { color: var(--accent); border-color: currentColor; background: var(--soft); font-weight: 600; }
+.rules-views span { margin-left: 6px; font-variant-numeric: tabular-nums; }
+.rule-sheet { display: flex; flex-direction: column; gap: 6px; flex: 1; min-height: 0; }
+.rule-sheet > .table-wrap { min-height: 0; max-height: none; overscroll-behavior: auto; }
+.rule-sheet table { table-layout: fixed; font-size: 12px; min-width: 620px; }
+.rule-sheet :is(th, td) { padding: 3px 6px; vertical-align: middle; }
+.rule-sheet th { padding-block: 6px; background: var(--input); color: var(--traffic-muted); }
+.rule-sheet td.actions { display: table-cell; }
+.rule-sheet td :is(input, select) { width: 100%; background-color: transparent; }
+.rule-sheet tr:hover td { background: var(--soft); }
+.rule-sheet td button { border-color: transparent; background: transparent; }
+.rule-sheet tr > :last-child { width: 68px; }
+/* 控件按列内最长文本对齐，额外空间留给树形缩进和新建上级按钮。 */
+.sheet-zones > .zone-scroll { flex: 1; min-height: 0; overflow: auto; }
+.sheet-drills tr > :nth-child(2) { width: 84px; }
+:is(.sheet-white, .sheet-night) tr > :nth-child(2), .sheet-roster tr > :first-child { width: 128px; }
+.sheet-drills tr > :nth-child(4) { width: 14%; }
+.sheet-drills tr > :nth-child(3) { width: 40%; }
+.rule-sheet > .actions button { color: var(--accent); border-color: var(--line); }
+.rules-views .rule-search { flex: 1; max-width: 320px; min-width: 200px; margin: 0 0 4px auto; }
+.rule-sheet .form-grid { margin: 4px 0; gap: 12px; }
+.rule-sheet .field { gap: 4px; }
+.sheet-preview, .sheet-rotation { overflow: auto; }
+.sheet-preview > details > summary { display: none; }

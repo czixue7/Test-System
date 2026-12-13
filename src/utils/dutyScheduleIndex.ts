@@ -5,9 +5,21 @@ import { fetchConfiguredIndex, IndexFetchOptions } from './sourceCatalog';
  * 获取值班表索引文件
  * 合并已启用来源的静态值班表索引和动态目录，同仓库镜像去重。
  */
-export async function fetchDutyIndex(options?: IndexFetchOptions): Promise<DutyIndex | null> {
-  try { return await fetchConfiguredIndex('duty', options); }
-  catch (error) { console.error('Failed to fetch configured index:', error); return null; }
+let lastBackgroundError = '';
+export async function fetchDutyIndex(options?: IndexFetchOptions, onError?: (message: string) => void): Promise<DutyIndex | null> {
+  try {
+    const index = await fetchConfiguredIndex('duty', options);
+    if (options?.serviceOnly) lastBackgroundError = '';
+    return index;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : '无法获取值班表索引';
+    if (options?.serviceOnly && !onError && message !== lastBackgroundError) {
+      lastBackgroundError = message;
+      console.warn('值班表后台更新暂缓：', message);
+    }
+    onError?.(message);
+    return null;
+  }
 }
 
 /**

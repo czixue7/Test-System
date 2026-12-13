@@ -512,7 +512,7 @@ async fn handle(
         {
             Ok(Ok(body)) => {
                 download = body.len() as u64;
-                if !path.starts_with("/api/v1/duty-shared/") && !path.starts_with("/api/v1/accounts") {
+                if !private_api(&path) {
                     detail.request_body = request_log::preview(&body, &content_type, secret);
                 }
                 match route(&state, &method, &path, &body, account_token.as_deref()).await {
@@ -538,7 +538,7 @@ async fn handle(
     }
     detail.duration_ms = started.elapsed().as_millis() as u64;
     detail.response_headers = request_log::headers(res.headers(), secret);
-    detail.response_body = (!path.starts_with("/api/v1/duty-shared/") && !path.starts_with("/api/v1/accounts")).then(|| res.extensions().get::<BodyPreview>())
+    detail.response_body = (!private_api(&path)).then(|| res.extensions().get::<BodyPreview>())
         .flatten().cloned().unwrap_or(BodyPreview {
         kind: "binary".into(), text: "流式文件，内容不展开".into(), truncated: false,
     });
@@ -559,6 +559,20 @@ type ApiResult = Result<Response<Body>, (u16, String)>;
 pub async fn desk_request(
     state: &Arc<Shared>, method: &str, path: &str, body: &[u8], account_token: Option<&str>,
 ) -> Result<(u16, String), String> {
+    // 只在本机服务台读取已发布的底表，不向 HTTP 路由开放。
+    if let Some(resource) = path.strip_prefix("/api/v1/desk-duty-source/") {
+        use base64::Engine;
+        if method != "GET" { return Err("仅支持读取排班表".into()); }
+        let (id, relative) = resource.split_once('/').ok_or("排班表路径无效")?;
+        let (file, _) = published_duty(state, id, relative).map_err(|(_, e)| e)?;
+        return tokio::task::spawn_blocking(move || {
+            if fs::metadata(&file).map_err(|e| e.to_string())?.len() > MAX_FILE {
+                return Err("排班表超过发布大小限制".into());
+            }
+            let bytes = fs::read(file).map_err(|e| e.to_string())?;
+            Ok((200, json!({"data":base64::engine::general_purpose::STANDARD.encode(bytes)}).to_string()))
+        }).await.map_err(|e| e.to_string())?;
+    }
     let reply = if body.len() > MAX_SYNC {
         response(413, json!({"error":"请求体超过 16 MiB"}))
     } else {
@@ -568,6 +582,12 @@ pub async fn desk_request(
     let status = reply.status().as_u16();
     let bytes = to_bytes(reply.into_body(), MAX_SYNC).await.map_err(|e| e.to_string())?;
     Ok((status, String::from_utf8_lossy(&bytes).into_owned()))
+}
+/// 这些接口的请求/响应体含账号、标注和规则内容，不写入流量日志明细。
+fn private_api(path: &str) -> bool {
+    ["/api/v1/accounts", "/api/v1/duty-shared/", "/api/v1/duty-rules/", "/api/v1/duty-rule-drafts/"]
+        .iter()
+        .any(|prefix| path.starts_with(prefix))
 }
 fn published_duty(state: &Shared, id: &str, relative: &str) -> Result<(PathBuf, String), (u16, String)> {
     let missing = || (404, "找不到发布排班表".into());
@@ -586,6 +606,41 @@ fn shared_duty_document(state: &Shared, id: &str, file: &Path, relative: &str) -
     let key = format!("{:x}", Sha256::digest(format!("{id}/{relative}").as_bytes()));
     let legacy = state.data_dir.join("duty-shared").join(format!("{key}.json"));
     crate::duty_shared::beside_workbook(file, &legacy)
+}
+
+async fn duty_rules_route(
+    state: &Arc<Shared>,
+    method: &str,
+    rest: &str,
+    body: &[u8],
+    account: Option<&crate::accounts::PublicUser>,
+    editing: bool,
+) -> ApiResult {
+    if editing { require_admin(account)?; }
+    if method != "GET" && !(editing && matches!(method, "PUT" | "POST")) {
+        return Err((405, "请使用新版规则管理页保存草稿或发布".into()));
+    }
+    let (id, relative) = rest.split_once('/').ok_or((404, "找不到发布排班表".into()))?;
+    let (file, _) = published_duty(state, id, relative)?;
+    // 与共享标注共用同一把锁：规则写入和标注写入不会互相覆盖侧车文件。
+    let _guard = state.duty_lock.lock().await;
+    let document = crate::duty_rules::document(&file)?;
+    if method == "PUT" {
+        let body = body.to_vec();
+        let saved = tokio::task::spawn_blocking(move || crate::duty_rules::save(&document, &body))
+            .await.map_err(|error| (500, error.to_string()))?;
+        let (status, value) = saved?;
+        return Ok(response(status, value));
+    }
+    let publish = method == "POST";
+    let body = body.to_vec();
+    let value = tokio::task::spawn_blocking(move || {
+        if publish { crate::duty_rules::publish(&document, &body) }
+        else if editing { crate::duty_rules::draft(&document) }
+        else { crate::duty_rules::read(&document) }
+    })
+        .await.map_err(|error| (500, error.to_string()))??;
+    Ok(response(200, value))
 }
 
 async fn shared_duty(
@@ -614,26 +669,36 @@ async fn shared_duty(
     if method == "PUT" {
         // 只有管理员直接写入；普通成员和未登录用户都进入待审队列，由管理员逐条批复。
         if !account.as_ref().is_some_and(|user| user.role == "admin") {
-            let (batch_id, changes) = crate::duty_shared::parse(body)?;
+            let submission = crate::duty_shared::parse(body)?;
             let (account_id, account_name) = account
                 .as_ref()
                 .map(|user| (user.id.clone(), user.username.clone()))
                 .unwrap_or_default();
             let dir = state.data_dir.clone();
+            let _guard = state.duty_lock.lock().await;
+            let snapshot = crate::duty_shared::read(&document)?;
             let approval = crate::duty_approvals::Approval {
                 id: uuid::Uuid::new_v4().to_string(),
-                batch_id,
+                batch_id: submission.id,
                 account: account_id,
                 account_name,
+                anonymous_submitter: if account.is_none() { submission.anonymous_submitter } else { None },
                 resource_id: id.to_owned(),
                 relative,
-                changes,
-                target_revision: crate::duty_shared::read(&document)?.revision,
+                changes: submission.changes,
+                before: submission.before,
+                reference: submission.reference,
+                adjusted: false,
+                target_revision: snapshot.revision,
                 created_at: now(),
             };
-            let queued = tokio::task::spawn_blocking(move || crate::duty_approvals::add(&dir, approval))
-                .await
-                .map_err(|error| (500, error.to_string()))??;
+            let (queued, snapshot) = tokio::task::spawn_blocking(move || {
+                let queued = crate::duty_approvals::add(&dir, approval, &snapshot)?;
+                Ok::<_, (u16, String)>((queued, snapshot))
+            }).await.map_err(|error| (500, error.to_string()))??;
+            let Some(queued) = queued else {
+                return Ok(response(200, json!(snapshot)));
+            };
             return Ok(response(202, json!({
                 "pending": true,
                 "approvalId": queued.id,
@@ -748,34 +813,126 @@ fn require_admin(account: Option<&crate::accounts::PublicUser>) -> Result<(), (u
     }
 }
 
-/// 审批项附带共享快照里的当前值，供服务台展示差异。
-fn with_current(state: &Shared, items: Vec<crate::duty_approvals::Approval>) -> Result<Value, (u16, String)> {
-    let value = items.into_iter().map(|item| {
-        let encoded_relative = encoded(Path::new(&item.relative));
-        let snapshot = match published_duty(state, &item.resource_id, &encoded_relative) {
-            Ok((file, relative)) => crate::duty_shared::read(
-                &shared_duty_document(state, &item.resource_id, &file, &relative)?)?,
-            Err((404, _)) => crate::duty_shared::Snapshot::default(),
+struct ApprovalContext {
+    file: Option<PathBuf>,
+    snapshot: crate::duty_shared::Snapshot,
+    published: std::cell::OnceCell<Option<Value>>,
+}
+
+impl ApprovalContext {
+    fn load(state: &Shared, item: &crate::duty_approvals::Approval) -> Result<Self, (u16, String)> {
+        let (file, snapshot) = match published_duty(state, &item.resource_id, &encoded(Path::new(&item.relative))) {
+            Ok((file, relative)) => {
+                let document = shared_duty_document(state, &item.resource_id, &file, &relative)?;
+                (Some(file), crate::duty_shared::read(&document)?)
+            }
+            Err((404, _)) => (None, crate::duty_shared::Snapshot::default()),
             Err(error) => return Err(error),
         };
-        let current: serde_json::Map<String, Value> = item.changes.keys()
-            .map(|key| (key.clone(), snapshot.entries.get(key).map(|entry| entry.value.clone()).unwrap_or(Value::Null)))
+        Ok(Self { file, snapshot, published: Default::default() })
+    }
+
+    fn current_value(&self, item: &crate::duty_approvals::Approval, key: &str) -> Option<Value> {
+        if let Some(entry) = self.snapshot.entries.get(key) { return Some(entry.value.clone()); }
+        let published = self.published.get_or_init(|| {
+            let file = self.file.as_ref().filter(|file| ext(file) == "json")?;
+            read_json::<Value>(file).ok().filter(|value| value["shifts"].is_array())
+        });
+        if let Some(published) = published.as_ref() {
+            let parts = key.split('/').collect::<Vec<_>>();
+            match parts.as_slice() {
+                ["role", date, group, shift] => {
+                    let row = published["roles"].as_array().into_iter().flatten().find(|row| {
+                        let kind = if row["shiftType"] == "night" { "night" } else { "white" };
+                        row["date"] == *date && row["group"].as_str().unwrap_or_default() == *group && kind == *shift
+                    });
+                    return Some(row.cloned().unwrap_or(Value::Null));
+                }
+                ["drill", date, group] => {
+                    let rows = published["drills"].as_array().into_iter().flatten()
+                        .filter(|row| row["date"] == *date && row["group"].as_str().unwrap_or_default() == *group)
+                        .cloned().collect();
+                    return Some(Value::Array(rows));
+                }
+                ["shift", date] => {
+                    let rows = published["shifts"].as_array().into_iter().flatten()
+                        .filter(|row| row["date"] == *date).cloned().collect();
+                    return Some(Value::Array(rows));
+                }
+                _ => {}
+            }
+        }
+        item.reference.get(key).cloned()
+    }
+
+    fn effective(&self, item: &crate::duty_approvals::Approval, key: &str, after: &Value) -> bool {
+        use crate::duty_shared::{apply_operation, same_annotation};
+        let before = item.before.get(key);
+        if before.is_some_and(|before| same_annotation(key, before, after)) { return false; }
+        let Some(current) = self.current_value(item, key) else { return true; };
+        match apply_operation(key, &current, before, after) {
+            Ok(result) => !same_annotation(key, &current, &result),
+            Err(_) => true,
+        }
+    }
+}
+
+fn effective_approvals(
+    state: &Shared,
+    items: Vec<crate::duty_approvals::Approval>,
+) -> Result<Vec<(crate::duty_approvals::Approval, u64, serde_json::Map<String, Value>)>, (u16, String)> {
+    let mut contexts = std::collections::BTreeMap::new();
+    let mut results = vec![];
+    for item in items {
+        let id = (item.resource_id.clone(), item.relative.clone());
+        let (context, queue) = match contexts.entry(id) {
+            std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+            std::collections::btree_map::Entry::Vacant(entry) => {
+                let context = ApprovalContext::load(state, &item)?;
+                let queue = crate::duty_approvals::reconcile_reverts(&state.data_dir, &item, &context.snapshot)?;
+                entry.insert((context, queue))
+            }
+        };
+        let Some(mut item) = queue.remove(&item.id) else { continue; };
+        let changes: std::collections::BTreeMap<_, _> = item.changes.iter()
+            .filter(|(key, value)| context.effective(&item, key, value))
+            .map(|(key, value)| (key.clone(), value.clone())).collect();
+        if changes.is_empty() {
+            crate::duty_approvals::retire_unchanged(&state.data_dir, &item)?;
+            continue;
+        }
+        if changes.len() != item.changes.len() {
+            crate::duty_approvals::keep_remaining(&state.data_dir, &item, changes.clone())?;
+            item.adjusted = true;
+        }
+        item.changes = changes;
+        let current = item.changes.keys()
+            .filter_map(|key| context.current_value(&item, key).map(|value| (key.clone(), value)))
             .collect();
-        Ok(json!({
+        results.push((item, context.snapshot.revision, current));
+    }
+    Ok(results)
+}
+
+fn with_current(state: &Shared, items: Vec<crate::duty_approvals::Approval>) -> Result<Value, (u16, String)> {
+    let value = effective_approvals(state, items)?.into_iter().map(|(item, revision, current)| {
+        json!({
             "id": item.id,
             "batchId": item.batch_id,
             "account": item.account,
             "accountName": item.account_name,
+            "anonymousSubmitter": item.anonymous_submitter,
             "resourceId": item.resource_id,
             "relative": item.relative,
-            "revision": snapshot.revision,
+            "revision": revision,
             "targetRevision": item.target_revision,
             "createdAt": item.created_at,
             "changes": item.changes,
+            "before": item.before,
             "current": current,
-        }))
-    }).collect::<Result<Vec<_>, _>>()?;
-    Ok(json!({"items": value}))
+        })
+    }).collect::<Vec<_>>();
+    Ok(json!({"items": value, "effectiveOnly": true}))
 }
 
 async fn approvals_route(
@@ -787,56 +944,106 @@ async fn approvals_route(
 ) -> ApiResult {
     let dir = state.data_dir.clone();
     match (method, rest) {
+        ("POST", "/status") => {
+            let _guard = state.duty_lock.lock().await;
+            let status = crate::duty_approvals::pending_status(&dir, body, |items| {
+                Ok(effective_approvals(state, items)?.into_iter().map(|(item, _, _)| item).collect())
+            })?;
+            Ok(response(200, status))
+        }
         ("GET", "/mine") => {
             let user = account.ok_or((401, "请先登录".into()))?;
-            let items = crate::duty_approvals::mine(&dir, &user.id)?;
             let _guard = state.duty_lock.lock().await;
+            let items = crate::duty_approvals::mine(&dir, &user.id)?;
             Ok(response(200, with_current(state, items)?))
         }
         ("GET", "") => {
             require_admin(account)?;
-            let items = crate::duty_approvals::list_all(&dir)?;
             let _guard = state.duty_lock.lock().await;
+            let items = crate::duty_approvals::list_all(&dir)?;
             Ok(response(200, with_current(state, items)?))
         }
         ("POST", rest) if rest.ends_with("/decide") => {
             require_admin(account)?;
             let id = rest.trim_end_matches("/decide").trim_start_matches('/');
             let input: Value = serde_json::from_slice(body).map_err(|_| (400, "JSON 格式无效".into()))?;
-            let approve: Vec<String> = input["approve"].as_array().map(|keys| keys.iter()
-                .filter_map(|key| key.as_str().map(str::to_owned)).collect()).unwrap_or_default();
+            let keys = |name: &str| input[name].as_array().map(|list| list.iter()
+                .filter_map(|key| key.as_str().map(str::to_owned)).collect::<Vec<_>>()).unwrap_or_default();
+            let approve = keys("approve");
+            let reject = keys("reject");
+            let _guard = state.duty_lock.lock().await;
             let approval = crate::duty_approvals::find(&dir, id)?
                 .ok_or((404, "审批项不存在".into()))?;
+            if approve.is_empty() && reject.is_empty() {
+                return Err((400, "请选择要通过或驳回的修改".into()));
+            }
+            let context = ApprovalContext::load(state, &approval)?;
+            let mut queue = crate::duty_approvals::reconcile_reverts(&dir, &approval, &context.snapshot)?;
+            let Some(approval) = queue.remove(id) else {
+                return Ok(response(200, json!({
+                    "revision": context.snapshot.revision, "applied": [], "rejected": [], "pending": [],
+                })));
+            };
             let mut accepted = vec![];
-            let mut skipped = vec![];
+            let mut rejected = vec![];
+            let mut remaining = std::collections::BTreeMap::new();
             for (key, value) in &approval.changes {
+                if !context.effective(&approval, key, value) { continue; }
                 if approve.iter().any(|item| item == key) {
                     accepted.push((key.clone(), value.clone()));
+                } else if reject.iter().any(|item| item == key) {
+                    rejected.push(key.clone());
                 } else {
-                    skipped.push(key.clone());
+                    // 既没通过也没驳回：留在队列里，管理员可以稍后再处理。
+                    remaining.insert(key.clone(), value.clone());
                 }
             }
             let batch_id = format!("approve-{}", approval.id);
-            let _guard = state.duty_lock.lock().await;
             let (file, relative) = published_duty(state, &approval.resource_id, &encoded(Path::new(&approval.relative)))?;
             let document = shared_duty_document(state, &approval.resource_id, &file, &relative)?;
-            let accepted_for_apply = accepted.clone();
+            let values = accepted.iter().map(|(key, value)| {
+                let before = approval.before.get(key);
+                let current = context.current_value(&approval, key);
+                let current = current.as_ref().or(before).unwrap_or(&Value::Null);
+                let merged = crate::duty_shared::apply_operation(key, current, before, value)?;
+                Ok((key.clone(), merged))
+            }).collect::<Result<Vec<_>, (u16, String)>>()?;
+            let accepted_for_apply = values;
             let batch_for_apply = batch_id.clone();
-            let (status, snapshot, changed) = tokio::task::spawn_blocking(move || {
-                crate::duty_shared::apply(&document, &batch_for_apply, &accepted_for_apply)
-            })
-            .await.map_err(|error| (500, error.to_string()))??;
-            if status != 200 {
-                return Err((status, "批复写入失败".into()));
+            let rejected_for_record = rejected.clone();
+            let mut snapshot = None;
+            if !accepted_for_apply.is_empty() || !rejected_for_record.is_empty() {
+                let decision = crate::duty_shared::Decision {
+                    approval: approval.id.clone(),
+                    version: String::new(),
+                    approved: accepted.iter().map(|(key, _)| key.clone()).collect(),
+                    rejected: rejected_for_record,
+                    at: now(),
+                };
+                let (status, result, changed) = tokio::task::spawn_blocking(move || {
+                    crate::duty_shared::apply(&document, &batch_for_apply, &accepted_for_apply, decision)
+                })
+                .await.map_err(|error| (500, error.to_string()))??;
+                if status != 200 {
+                    return Err((status, "批复写入失败".into()));
+                }
+                if changed {
+                    state.duty_changes.send_modify(|change| *change = change.wrapping_add(1));
+                }
+                snapshot = Some(result);
             }
-            if changed {
-                state.duty_changes.send_modify(|change| *change = change.wrapping_add(1));
+            let pending_keys = remaining.keys().cloned().collect::<Vec<_>>();
+            if remaining.is_empty() {
+                crate::duty_approvals::remove(&dir, &approval)?;
+            } else {
+                crate::duty_approvals::keep_remaining(&dir, &approval, remaining)?;
             }
-            crate::duty_approvals::remove(&dir, &approval)?;
+            let revision = snapshot.map(|item| item.revision).unwrap_or(context.snapshot.revision);
             Ok(response(200, json!({
-                "revision": snapshot.revision,
+                "revision": revision,
                 "applied": accepted.iter().map(|(key, _)| key.clone()).collect::<Vec<_>>(),
-                "skipped": skipped,
+                "rejected": rejected,
+                "pending": pending_keys,
             })))
         }
         _ => Err((404, "审批接口不存在".into())),
@@ -854,6 +1061,12 @@ async fn route(
         Some(token) => crate::accounts::from_token(&state.data_dir, token)?,
         None => None,
     };
+    if let Some(rest) = path.strip_prefix("/api/v1/duty-rules/") {
+        return duty_rules_route(state, method, rest, body, account.as_ref(), false).await;
+    }
+    if let Some(rest) = path.strip_prefix("/api/v1/duty-rule-drafts/") {
+        return duty_rules_route(state, method, rest, body, account.as_ref(), true).await;
+    }
     if let Some(rest) = path.strip_prefix("/api/v1/duty-shared/") {
         return shared_duty(state, method, rest, body, account).await;
     }
@@ -1189,7 +1402,7 @@ pub fn catalog(mounts: &[Mount]) -> Result<Value, String> {
             let filename = format!("{}/{}", m.id, relative.to_string_lossy().replace('\\', "/"));
             let sha = format!("{:x}", Sha256::digest(&bytes));
             let data: Value = if ext(full) == "json" {
-                match serde_json::from_slice(&bytes) {
+                match serde_json::from_slice(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes)) {
                     Ok(v) => v,
                     Err(_) => {
                         warnings.push(format!("JSON 无效：{filename}"));
@@ -1232,7 +1445,8 @@ pub fn catalog(mounts: &[Mount]) -> Result<Value, String> {
                     }
                     banks.push(item);
                 }
-                "duty" if data["shifts"].is_array() || is_duty_excel(full) => duties.push(item),
+                "duty" if is_duty_excel(full) || ["shifts", "roles", "drills", "weekDrills"]
+                    .iter().any(|key| data[*key].is_array()) => duties.push(item),
                 "knowledge" => {
                     let content = if data.is_null() {
                         String::from_utf8(bytes).map_err(|_| "知识库文本必须是 UTF-8")?
@@ -1695,6 +1909,10 @@ mod tests {
         let running = start(config.clone(), dir.join("state")).await.unwrap();
         let client = reqwest::Client::new();
         for item in items {
+            let path = format!("/api/v1/desk-duty-source/duty/{}", encoded(Path::new(item["filename"].as_str().unwrap().split_once('/').unwrap().1)));
+            let (status, raw) = desk_request(&running.shared, "GET", &path, b"", None).await.unwrap();
+            assert_eq!(status, 200);
+            assert_eq!(serde_json::from_str::<Value>(&raw).unwrap()["data"], base64::Engine::encode(&base64::engine::general_purpose::STANDARD, bytes));
             let url = format!("http://127.0.0.1:{port}{}", item["downloadUrl"].as_str().unwrap());
             assert_eq!(client.get(&url).send().await.unwrap().status(), 401);
             let response = client.get(&url).bearer_auth(&config.access_token).send().await.unwrap();
@@ -1939,9 +2157,12 @@ mod tests {
         let published = dir.join("published");
         fs::create_dir_all(&published).unwrap();
         fs::write(published.join("排班表.xlsx"), b"reference workbook").unwrap();
-        let socket = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = socket.local_addr().unwrap().port();
-        drop(socket);
+        let port = (0..30).find_map(|_| {
+            let tcp = std::net::TcpListener::bind("127.0.0.1:0").ok()?;
+            let port = tcp.local_addr().ok()?.port();
+            let _udp = std::net::UdpSocket::bind(("127.0.0.1", port)).ok()?;
+            Some(port)
+        }).expect("no test port available for both TCP and UDP");
         let mut config = Config::default();
         config.port = port;
         config.mounts = vec![Mount {
@@ -1988,7 +2209,8 @@ mod tests {
             json!({"username":"zhangsan","password":"secret123"})).await.unwrap()).await;
         let member_token = member["token"].as_str().unwrap().to_owned();
 
-        let change = json!({"id":"member-change","changes":{"role/2026-11-29/C/night":{
+        let anonymous_submitter = uuid::Uuid::new_v4().to_string();
+        let change = json!({"id":"member-change","anonymousSubmitter":anonymous_submitter,"changes":{"role/2026-11-29/C/night":{
             "expected":null,"value":{"date":"2026-11-29","group":"C","shiftType":"night","posts":[{"person":"赵锐","name":"四层"}]}
         }}});
         let put = |token: Option<&str>| {
@@ -2014,25 +2236,42 @@ mod tests {
             .send().await.unwrap()).await;
         assert_eq!(list["items"].as_array().unwrap().len(), 1);
         assert_eq!(list["items"][0]["accountName"], "zhangsan");
+        assert!(list["items"][0]["anonymousSubmitter"].is_null());
         // 非管理员不能查看待审列表。
         assert_eq!(client.get(format!("{base}/api/v1/duty-approvals"))
             .bearer_auth(&config.access_token).header("X-Account-Token", &member_token)
             .send().await.unwrap().status(), 403);
 
         let approval_id = list["items"][0]["id"].as_str().unwrap();
-        let (status, decided) = read(client.post(format!("{base}/api/v1/duty-approvals/{approval_id}/decide"))
-            .bearer_auth(&config.access_token).header("X-Account-Token", &admin_token)
-            .header("Content-Type", "application/json")
-            .body(json!({"approve":["role/2026-11-29/C/night"]}).to_string())
-            .send().await.unwrap()).await;
+        let mut identical = change.clone();
+        identical["id"] = json!("same-value-other-client");
+        let submit_identical = || client.put(&sheet).bearer_auth(&config.access_token)
+            .header("Content-Type", "application/json").body(identical.to_string()).send();
+        let (code, duplicate) = read(submit_identical().await.unwrap()).await;
+        assert_eq!(code, 202);
+        let (status, result) = desk_request(&service.shared, "POST", &format!("/api/v1/duty-approvals/{approval_id}/decide"),
+            json!({"approve":["role/2026-11-29/C/night"],"reject":[]}).to_string().as_bytes(), Some(&admin_token)).await.unwrap();
+        let decided: Value = serde_json::from_str(&result).unwrap();
         assert_eq!(status, 200);
         assert_eq!(decided["revision"], 1);
+        assert_eq!(decided["applied"], json!(["role/2026-11-29/C/night"]));
+        assert_eq!(decided["rejected"], json!([]));
+        assert_eq!(decided["pending"], json!([]));
         let snapshot = get().await;
         assert_eq!(snapshot["entries"]["role/2026-11-29/C/night"]["value"]["posts"][0]["person"], "赵锐");
         let (_, left) = read(client.get(format!("{base}/api/v1/duty-approvals"))
             .bearer_auth(&config.access_token).header("X-Account-Token", &admin_token)
             .send().await.unwrap()).await;
         assert_eq!(left["items"].as_array().unwrap().len(), 0);
+        assert_eq!(left["effectiveOnly"], true);
+        let (_, desk_list) = desk_request(&service.shared, "GET", "/api/v1/duty-approvals", b"", Some(&admin_token)).await.unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&desk_list).unwrap(), left);
+        let (_, status) = read(post("/api/v1/duty-approvals/status".into(), json!({
+            "resourceId":"duty", "relative":"排班表.xlsx",
+            "submissions":[{"id":duplicate["approvalId"],"batchId":"same-value-other-client"}],
+        })).await.unwrap()).await;
+        assert_eq!(status["activeIds"], json!([]));
+        assert_eq!(submit_identical().await.unwrap().status(), 200);
 
         // 再次修改同一字段：批复时该 key 已有旧版本，仍需能覆盖写入。
         let second = json!({"id":"member-change-2","changes":{"role/2026-11-29/C/night":{
@@ -2063,16 +2302,188 @@ mod tests {
             .send().await.unwrap()).await;
         assert_eq!(anonymous["items"].as_array().unwrap().len(), 1);
         assert_eq!(anonymous["items"][0]["accountName"], "");
-        // 驳回即不通过任何条目，审批项直接移除，共享快照不变。
+        assert_eq!(anonymous["items"][0]["anonymousSubmitter"], anonymous_submitter);
+        // 驳回：不写条目，但要在快照里留下批复结果，提交者才能收到通知并撤回本地改动。
         let anonymous_id = anonymous["items"][0]["id"].as_str().unwrap();
-        let (status, rejected) = read(client.post(format!("{base}/api/v1/duty-approvals/{anonymous_id}/decide"))
-            .bearer_auth(&config.access_token).header("X-Account-Token", &admin_token)
-            .header("Content-Type", "application/json")
-            .body(json!({"approve":[]}).to_string())
-            .send().await.unwrap()).await;
+        let status_query = |id: &str, batch_id: &str| json!({
+            "resourceId":"duty", "relative":"排班表.xlsx",
+            "submissions":[{"id":id,"batchId":batch_id}],
+        });
+        let (status, active) = read(post("/api/v1/duty-approvals/status".into(),
+            status_query(anonymous_id, "member-change")).await.unwrap()).await;
         assert_eq!(status, 200);
-        assert_eq!(rejected["skipped"].as_array().unwrap().len(), 1);
-        assert_eq!(get().await["revision"], 2);
+        assert_eq!(active, json!({"activeIds":[anonymous_id]}));
+        assert_eq!(client.post(format!("{base}/api/v1/duty-approvals/status"))
+            .body(status_query(anonymous_id, "member-change").to_string()).send().await.unwrap().status(), 401);
+        let (_, wrong_batch) = read(post("/api/v1/duty-approvals/status".into(),
+            status_query(anonymous_id, "wrong-batch")).await.unwrap()).await;
+        assert_eq!(wrong_batch, json!({"activeIds":[]}));
+        let (status, result) = desk_request(&service.shared, "POST", &format!("/api/v1/duty-approvals/{anonymous_id}/decide"),
+            json!({"approve":[],"reject":["role/2026-11-29/C/night"]}).to_string().as_bytes(), Some(&admin_token)).await.unwrap();
+        let rejected: Value = serde_json::from_str(&result).unwrap();
+        assert_eq!(status, 200);
+        assert_eq!(rejected["rejected"].as_array().unwrap().len(), 1);
+        let after = get().await;
+        assert_eq!(after["revision"], 3);
+        let last = after["decisions"].as_array().unwrap().last().unwrap();
+        assert_eq!(last["approval"], anonymous_id);
+        assert_eq!(last["rejected"][0], "role/2026-11-29/C/night");
+        assert_eq!(after["entries"]["role/2026-11-29/C/night"]["value"]["posts"][0]["person"], "钱进");
+
+        let (_, queued) = read(put(None).await.unwrap()).await;
+        let deleted_id = queued["approvalId"].as_str().unwrap();
+        let queue_key = crate::duty_approvals::key("duty", "排班表.xlsx");
+        fs::remove_file(dir.join("state/duty-approvals").join(format!("{queue_key}.json"))).unwrap();
+        let (status, inactive) = read(post("/api/v1/duty-approvals/status".into(),
+            status_query(deleted_id, "member-change")).await.unwrap()).await;
+        assert_eq!(status, 200);
+        assert_eq!(inactive, json!({"activeIds":[]}));
+        assert_eq!(get().await["revision"], 3, "Deleting a queued file does not write a decision");
+        let (_, admin_queue) = read(client.get(format!("{base}/api/v1/duty-approvals"))
+            .bearer_auth(&config.access_token).header("X-Account-Token", &admin_token)
+            .send().await.unwrap()).await;
+        assert_eq!(admin_queue, json!({"items":[],"effectiveOnly":true}));
+
+        let role_key = "role/2026-11-29/C/night";
+        let baseline = after["entries"][role_key]["value"].clone();
+        let mut report = baseline.clone();
+        report["posts"].as_array_mut().unwrap().push(json!({"name":"做表", "person":"赵锐"}));
+        let mut cleaning = report.clone();
+        cleaning["posts"].as_array_mut().unwrap().push(json!({"name":"保洁(1/4)", "person":"祝坤"}));
+        let submit = |id: &str, before: Value, value: Value| {
+            client.put(&sheet).bearer_auth(&config.access_token).header("Content-Type", "application/json")
+                .body(json!({"id":id, "anonymousSubmitter":anonymous_submitter, "changes":{
+                    (role_key):{"expected":null, "before":before,"value":value,"reference":baseline}
+                }}).to_string()).send()
+        };
+        let (code, first) = read(submit("one-operation", baseline.clone(), report.clone()).await.unwrap()).await;
+        assert_eq!(code, 202);
+        let (code, _) = read(submit("duplicate-operation", baseline.clone(), report.clone()).await.unwrap()).await;
+        assert_eq!(code, 200);
+        let (code, second) = read(submit("two-operation", baseline.clone(), cleaning.clone()).await.unwrap()).await;
+        assert_eq!(code, 202);
+        let first_id = first["approvalId"].as_str().unwrap();
+        let second_id = second["approvalId"].as_str().unwrap();
+        let (code, _) = read(client.post(format!("{base}/api/v1/duty-approvals/{second_id}/decide"))
+            .bearer_auth(&config.access_token).header("X-Account-Token", &admin_token)
+            .header("Content-Type", "application/json").body(json!({"approve":[role_key]}).to_string())
+            .send().await.unwrap()).await;
+        assert_eq!(code, 200);
+        let live = get().await["entries"][role_key]["value"].clone();
+        assert!(live["posts"].as_array().unwrap().iter().any(|post| post["name"] == "保洁(1/4)"));
+        assert!(!live["posts"].as_array().unwrap().iter().any(|post| post["name"] == "做表"),
+            "Approving one action must not include an earlier pending action");
+        let (code, _) = read(submit("undo-report", cleaning, live.clone()).await.unwrap()).await;
+        assert_eq!(code, 200);
+        let (_, inactive) = read(post("/api/v1/duty-approvals/status".into(),
+            status_query(first_id, "one-operation")).await.unwrap()).await;
+        assert_eq!(inactive, json!({"activeIds":[]}));
+        let (code, _) = read(submit("already-current", live.clone(), live.clone()).await.unwrap()).await;
+        assert_eq!(code, 200);
+        let (_, empty) = read(client.get(format!("{base}/api/v1/duty-approvals"))
+            .bearer_auth(&config.access_token).header("X-Account-Token", &admin_token)
+            .send().await.unwrap()).await;
+        assert_eq!(empty, json!({"items":[],"effectiveOnly":true}));
+        assert_eq!(get().await["entries"][role_key]["value"], live);
+
+        // 两轮修改后又改回，中间审批页轮询也不会留下第一笔。
+        let mut original = live.clone();
+        original["posts"].as_array_mut().unwrap().push(json!({"name":"做表", "person":"祝坤"}));
+        let setup = json!({"id":"report-original","changes":{(role_key):{
+            "expected":get().await["entries"][role_key]["version"], "value":original
+        }}});
+        assert_eq!(client.put(&sheet).bearer_auth(&config.access_token)
+            .header("X-Account-Token", &admin_token).header("Content-Type", "application/json")
+            .body(setup.to_string()).send().await.unwrap().status(), 200);
+        let approved = get().await;
+        for (edit_id, undo_id, person) in [
+            ("report-edit-one", "report-undo-one", "欧武扬"),
+            ("report-edit-two", "report-undo-two", "盛天宇"),
+        ] {
+            let mut edited = original.clone();
+            edited["posts"].as_array_mut().unwrap().last_mut().unwrap()["person"] = json!(person);
+            let (code, first) = read(submit(edit_id, original.clone(), edited.clone()).await.unwrap()).await;
+            assert_eq!(code, 202);
+            let (_, listing) = desk_request(&service.shared, "GET", "/api/v1/duty-approvals", b"", Some(&admin_token)).await.unwrap();
+            let listing: Value = serde_json::from_str(&listing).unwrap();
+            assert_eq!(listing["items"].as_array().unwrap().len(), 1);
+            let (code, _) = read(submit(undo_id, edited, original.clone()).await.unwrap()).await;
+            assert_eq!(code, 200);
+            let (_, listing) = desk_request(&service.shared, "GET", "/api/v1/duty-approvals", b"", Some(&admin_token)).await.unwrap();
+            let listing: Value = serde_json::from_str(&listing).unwrap();
+            assert_eq!(listing["items"], json!([]));
+            let receipt = first["approvalId"].as_str().unwrap();
+            let (_, status) = read(post("/api/v1/duty-approvals/status".into(), status_query(receipt, edit_id)).await.unwrap()).await;
+            assert_eq!(status["activeIds"], json!([]));
+        }
+        assert_eq!(get().await, approved);
+
+        let with_report = |person: &str| {
+            let mut row = original.clone();
+            row["posts"].as_array_mut().unwrap().last_mut().unwrap()["person"] = json!(person);
+            row
+        };
+        let first_edit = with_report("欧武扬");
+        let final_edit = with_report("盛天宇");
+        let mut before = original.clone();
+        let mut receipts = Vec::new();
+        let chain = ["欧武扬", "盛天宇", "廖孝鑫", "欧武扬", "孙言超", "盛天宇", "董正午", "祝坤"];
+        for (index, person) in chain.into_iter().enumerate() {
+            let restored = index + 1 == chain.len();
+            let batch_id = format!("repeated-role-{index}");
+            let after = with_report(person);
+            let (code, result) = read(submit(&batch_id, before, after.clone()).await.unwrap()).await;
+            if restored {
+                assert_eq!(code, 200);
+            } else {
+                assert_eq!(code, 202);
+                receipts.push(json!({"id":result["approvalId"],"batchId":batch_id}));
+            }
+            let (_, list) = desk_request(&service.shared, "GET", "/api/v1/duty-approvals", b"", Some(&admin_token)).await.unwrap();
+            let list: Value = serde_json::from_str(&list).unwrap();
+            assert_eq!(list["items"].as_array().unwrap().len(), usize::from(!restored));
+            before = after;
+        }
+        let (_, status) = read(post("/api/v1/duty-approvals/status".into(), json!({
+            "resourceId":"duty", "relative":"排班表.xlsx", "submissions":receipts
+        })).await.unwrap()).await;
+        assert_eq!(status["activeIds"], json!([]));
+        assert_eq!(get().await, approved);
+        for cancel in [true, false] {
+            let tag = if cancel { "cancel" } else { "approve" };
+            let first_batch = format!("first-{tag}");
+            let second_batch = format!("second-{tag}");
+            let (code, first_receipt) = read(submit(&first_batch, original.clone(), first_edit.clone()).await.unwrap()).await;
+            assert_eq!(code, 202);
+            let (code, second_receipt) = read(submit(&second_batch, first_edit.clone(), final_edit.clone()).await.unwrap()).await;
+            assert_eq!(code, 202);
+            let second_receipt = second_receipt["approvalId"].as_str().unwrap();
+            let (_, status) = read(post("/api/v1/duty-approvals/status".into(), json!({
+                "resourceId":"duty", "relative":"排班表.xlsx", "submissions":[
+                    {"id": first_receipt["approvalId"], "batchId": first_batch},
+                    {"id": second_receipt, "batchId": second_batch},
+                ]
+            })).await.unwrap()).await;
+            assert_eq!(status["activeIds"], json!([second_receipt]));
+            assert!(crate::duty_shared::same_annotation(role_key,
+                &status["adjustedBefore"][second_receipt][role_key], &original));
+            if cancel {
+                let (code, _) = read(submit("return-to-start", final_edit.clone(), original.clone()).await.unwrap()).await;
+                assert_eq!(code, 200);
+                let (_, listing) = desk_request(&service.shared, "GET", "/api/v1/duty-approvals", b"", Some(&admin_token)).await.unwrap();
+                let listing: Value = serde_json::from_str(&listing).unwrap();
+                assert_eq!(listing["items"], json!([]));
+                assert_eq!(get().await, approved);
+            } else {
+                let (code, body) = desk_request(&service.shared, "POST",
+                    &format!("/api/v1/duty-approvals/{second_receipt}/decide"),
+                    json!({"approve":[role_key]}).to_string().as_bytes(), Some(&admin_token)).await.unwrap();
+                assert_eq!(code, 200, "{body}");
+                let updated = get().await;
+                assert_eq!(updated["revision"], approved["revision"].as_u64().unwrap() + 1);
+                assert!(crate::duty_shared::same_annotation(role_key, &updated["entries"][role_key]["value"], &final_edit));
+            }
+        }
 
         service.stop().await.unwrap();
         fs::remove_dir_all(dir).unwrap();

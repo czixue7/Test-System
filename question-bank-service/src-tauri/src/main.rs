@@ -4,6 +4,7 @@ mod frp_proxy;
 mod accounts;
 mod api_config;
 mod duty_approvals;
+mod duty_rules;
 mod duty_shared;
 mod bank_sync;
 mod model;
@@ -142,12 +143,16 @@ async fn desk_request(
     body: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<Value, String> {
-    if !["GET", "POST"].contains(&method.as_str()) {
+    if !["GET", "POST", "PUT"].contains(&method.as_str()) {
         return Err("请求方法无效".into());
     }
     let path = path.trim_start_matches('/');
     if !(path == "api/v1/accounts" || path.starts_with("api/v1/accounts/")
-        || path == "api/v1/duty-approvals" || path.starts_with("api/v1/duty-approvals/"))
+        || path == "api/v1/duty-approvals" || path.starts_with("api/v1/duty-approvals/")
+        || path.starts_with("api/v1/duty-rules/")
+        || path.starts_with("api/v1/duty-rule-drafts/")
+        || (method == "GET" && path.starts_with("api/v1/desk-duty-source/"))
+        || path == "api/v1/catalog")
         || path.contains("..") {
         return Err("接口路径无效".into());
     }

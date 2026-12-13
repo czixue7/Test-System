@@ -103,21 +103,13 @@ async function main() {
 
   const extra = existsSync(scenarioFile) ? await parseDrillSchedule(scenarioFile, schedule) : [];
   extra.sort((a, b) => a.date.localeCompare(b.date) || a.group.localeCompare(b.group));
-  // 排班表自带的演练全部保留，「演练排期」只做并集补入（同日期同班组同名称才视为重复）
-  const drills = [...(schedule.drills ?? [])];
-  const seen = new Set(drills.map((drill) => `${drill.date}|${drill.group}|${drill.name}`));
-  let added = 0;
-  for (const drill of extra) {
-    const key = `${drill.date}|${drill.group}|${drill.name}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    drills.push(drill);
-    added += 1;
-  }
+  // 「演练排期」是重保专项排期，与工程师抽检是两套并列的计划：
+  // 它只叠加到当日班组卡片，不替换抽检在同一天已有的演练。
+  const drills = [...(schedule.drills ?? []), ...extra];
   drills.sort((a, b) => a.date.localeCompare(b.date) || a.group.localeCompare(b.group) || a.name.localeCompare(b.name));
   if (extra.length) {
     const range = `${extra[0].date} ~ ${extra[extra.length - 1].date}`;
-    console.log(`演练场景表: ${scenarioFile}（排期 ${extra.length} 条，补入 ${added} 条，区间 ${range}）`);
+    console.log(`演练场景表: ${scenarioFile}（叠加 ${extra.length} 条，区间 ${range}）`);
   } else {
     console.log(`跳过演练场景表（不存在或缺「${DRILL_SCHEDULE_SHEET}」表）: ${scenarioFile}`);
   }

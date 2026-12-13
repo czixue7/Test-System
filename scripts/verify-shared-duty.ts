@@ -16,6 +16,7 @@ Object.defineProperty(globalThis, 'document', { configurable: true, value: Objec
 const { useDataSourceStore } = await import('../src/store/dataSourceStore');
 const { useDutyScheduleStore } = await import('../src/store/dutyScheduleStore');
 const { dutyWithSharedAnnotations } = await import('../src/utils/sharedDutyAnnotations');
+const { countPendingDutyApprovals } = await import('../src/utils/dutyApprovalComparison');
 const { startSharedDutySync } = await import('../src/utils/sharedDutySync');
 const base = 'https://service.test/prefix';
 const token = 'shared-duty-test-token';
@@ -32,6 +33,17 @@ const schedule = { name: '排班表', shifts: [], drills: referenceDrills, sourc
 const leftId = store.importDutyWithSha(schedule, 'a'.repeat(64), filename);
 const rightId = store.importDutyWithSha(schedule, 'a'.repeat(64), filename);
 const raw = (id: string) => store.getDuty(id)!;
+const drillKey = `drill/${day}/C`;
+assert.equal(countPendingDutyApprovals({
+  ...raw(leftId),
+  sharedAnnotations: {
+    snapshot: { revision: 1, entries: { [drillKey]: { version: 'latest', value: referenceDrills } } },
+    pending: [
+      { id: 'old', submitted: 'old-receipt', changes: { [drillKey]: { expected: 'latest', value: referenceDrills } } },
+      { id: 'valid', submitted: 'valid-receipt', changes: { [drillKey]: { expected: 'latest', value: [drill(day, '新演练')] } } },
+    ],
+  },
+}), 1, '服务台仍保留的无效审批不计入待通过');
 const displayed = (id: string) => dutyWithSharedAnnotations(raw(id));
 const waitUntil = async (condition: () => boolean) => {
   const deadline = Date.now() + 8000;
@@ -47,13 +59,27 @@ const accepted = new Set<string>();
 let loseNextWriteResponse = false;
 let failWatch = false;
 let snapshotReads = 0;
+const anonymousSubmitterIds: string[] = [];
+let approvalChecks = 0;
+let answerApprovalStatus: ((value: Response) => void) | undefined;
 globalThis.fetch = (async (input, init) => {
   const url = new URL(String(input));
   assert.equal(url.origin + '/prefix', base);
   assert.equal(new Headers(init?.headers).get('Authorization'), `Bearer ${token}`);
   assert(!url.pathname.includes('unused-private-space'));
+  if (url.pathname.endsWith('/duty-approvals/status')) {
+    assert.equal(init?.method, 'POST');
+    assert.equal(new Headers(init?.headers).get('X-Account-Token'), null);
+    const query = JSON.parse(String(init?.body));
+    assert.equal(query.resourceId, 'duty');
+    assert.equal(query.relative, '排班表.xlsx');
+    assert(query.submissions.every((item: { id?: string; batchId?: string }) => item.id && item.batchId));
+    approvalChecks++;
+    return new Promise<Response>(resolve => { answerApprovalStatus = resolve; });
+  }
   if (init?.method === 'PUT') {
-    const batch = JSON.parse(String(init.body)) as SharedDutyBatch;
+    const batch = JSON.parse(String(init.body)) as SharedDutyBatch & { anonymousSubmitter?: string };
+    if (batch.anonymousSubmitter) anonymousSubmitterIds.push(batch.anonymousSubmitter);
     if (accepted.has(batch.id)) return Response.json(snapshot);
     if (Object.entries(batch.changes).some(([key, change]) => (snapshot.entries[key]?.version ?? null) !== change.expected)) {
       return Response.json(snapshot, { status: 409 });
@@ -154,4 +180,70 @@ try {
 } finally {
   stop();
   for (const resolve of waiters) resolve(new Response(null, { status: 204 }));
+}
+
+useDataSourceStore.getState().setAccount(null);
+useDutyScheduleStore.setState({ duties: [] });
+const anonymousId = store.importDutyWithSha(schedule, 'a'.repeat(64), filename);
+const pending = () => raw(anonymousId).sharedAnnotations?.pending ?? [];
+const receipt = crypto.randomUUID();
+store.updateDuty(anonymousId, { drills: [drill(day, '等待审批的匿名标注')] });
+store.markSharedDutyApproval(anonymousId, pending()[0].id, receipt);
+snapshot = { revision: 0, entries: {} };
+failWatch = false;
+stop = startSharedDutySync();
+try {
+  await waitUntil(() => approvalChecks === 1);
+  answerApprovalStatus!(new Response('offline', { status: 503 }));
+  await delay(20);
+  assert.equal(pending()[0].submitted, receipt, '请求失败不能清掉本地待审');
+
+  window.dispatchEvent(new Event('online'));
+  await waitUntil(() => approvalChecks === 2);
+  answerApprovalStatus!(Response.json({ activeIds: [receipt] }));
+  await delay(20);
+  assert.equal(pending()[0].submitted, receipt, '云端待审的标注应继续保留');
+
+  window.dispatchEvent(new Event('online'));
+  await waitUntil(() => approvalChecks === 3);
+  const freshReceipt = crypto.randomUUID();
+  const otherDate = '2026-11-30';
+  const fresh: SharedDutyBatch = { id: crypto.randomUUID(), submitted: freshReceipt, changes: {
+    [`drill/${otherDate}/C`]: { expected: null, value: [drill(otherDate, '查询期间的新提交')] },
+  } };
+  const current = raw(anonymousId);
+  useDutyScheduleStore.setState({ duties: [{
+    ...current, sharedAnnotations: { ...current.sharedAnnotations, pending: [...pending(), fresh] },
+  }] });
+  answerApprovalStatus!(Response.json({ activeIds: [] }));
+  await waitUntil(() => pending().length === 1);
+  assert.equal(pending()[0].submitted, freshReceipt, '旧请求不得清除查询期间的新提交');
+  assert(displayed(anonymousId).drills?.some(row => row.name === referenceDrill.name));
+  assert(!displayed(anonymousId).drills?.some(row => row.name === '等待审批的匿名标注'));
+  console.log('✓ 匿名待审状态：失败保留、云端直接删除后撤下通知和本地标注、保留途中新增提交');
+} finally {
+  stop();
+  for (const resolve of waiters) resolve(new Response(null, { status: 204 }));
+  waiters.clear();
+}
+
+useDutyScheduleStore.setState({ duties: [] });
+const groupingId = store.importDutyWithSha(schedule, 'a'.repeat(64), filename);
+snapshot = { revision: 0, entries: {} };
+stop = startSharedDutySync();
+try {
+  await waitUntil(() => waiters.size === 1);
+  for (const name of ['匿名第一次修改', '匿名第二次修改']) {
+    store.updateDuty(groupingId, { drills: [drill(day, name)] });
+    await waitUntil(() => !raw(groupingId).sharedAnnotations?.pending.length
+      && displayed(groupingId).drills?.[0]?.name === name);
+  }
+  assert.equal(anonymousSubmitterIds.length, 2);
+  assert.equal(anonymousSubmitterIds[0], anonymousSubmitterIds[1]);
+  assert.equal(anonymousSubmitterIds[0], storage.get(`duty-approval-submitter:${base}`));
+  console.log('✓ 同一未登录客户端的多份提交使用同一持久分组标识');
+} finally {
+  stop();
+  for (const resolve of waiters) resolve(new Response(null, { status: 204 }));
+  waiters.clear();
 }

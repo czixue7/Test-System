@@ -118,8 +118,25 @@ export function removeRoleDraft(list: RoleDraft[], row: number): RoleDraft[] {
   return list.filter((_, index) => index !== row);
 }
 
+// 删除最后一个岗位时留下空标签，清空姓名才代表移除人员。
+export function removeRoleLabel(role: RoleDraft, index: number): RoleDraft {
+  const post = role.posts[index];
+  if (!post) return role;
+  const name = post.person.trim();
+  const posts = role.posts.filter((_, i) => i !== index);
+  if (name && name !== role.leader?.trim() && !posts.some(p => p.person.trim() === name)) {
+    posts.splice(index, 0, { name: '', person: post.person, originalName: '' });
+  }
+  return { ...role, posts };
+}
+
 // Match original labels rather than each keystroke, so chained renames and swaps are unambiguous.
 export function renameRoleDraft(list: RoleDraft[], row: number, post: number | null, name: string): RoleDraft[] {
+  if (post !== null && !name.trim()) {
+    return list.map((role, i) => i === row ? { ...role,
+      posts: role.posts.map((item, j) => j === post ? { ...item, name: '', kind: undefined } : item),
+    } : role);
+  }
   const origin = post === null ? list[row].originalLeaderLabel : list[row].posts[post].originalName;
   return list.map((role, i) => ({ ...role,
     leaderLabel: (origin && role.originalLeaderLabel === origin) || (i === row && post === null) ? name : role.leaderLabel,

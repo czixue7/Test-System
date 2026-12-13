@@ -1,6 +1,6 @@
 import { useDataSourceStore } from '../store/dataSourceStore';
 import { useDutyScheduleStore } from '../store/dutyScheduleStore';
-import type { SharedDutySnapshot } from '../types';
+import type { DutyAnnotation, SharedDutySnapshot } from '../types';
 import { sourceRequest } from './dataSourceRequest';
 import { sharedDutyReference } from './sharedDutyAnnotations';
 
@@ -9,6 +9,26 @@ const retryMs = 5000;
 const pollMs = 5000;
 const approvalMs = 15000;
 const submitFailure = '标注提交失败：';
+const anonymousSubmitters = new Map<string, string>();
+
+function anonymousSubmitter(base: string) {
+  const key = `duty-approval-submitter:${base}`;
+  const previous = anonymousSubmitters.get(key);
+  if (previous) return previous;
+  let id: string = crypto.randomUUID();
+  try {
+    const saved = localStorage.getItem(key);
+    if (saved && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(saved)) {
+      id = saved;
+    } else {
+      localStorage.setItem(key, id);
+    }
+  } catch {
+    // 禁用本地存储时，当前会话内仍使用同一个标识。
+  }
+  anonymousSubmitters.set(key, id);
+  return id;
+}
 
 function parseSnapshot(snapshot: SharedDutySnapshot) {
   if (!snapshot || !Number.isSafeInteger(snapshot.revision) || snapshot.revision < 0
@@ -18,12 +38,8 @@ function parseSnapshot(snapshot: SharedDutySnapshot) {
   return snapshot;
 }
 
-/** 审批项用原始相对路径，订阅路径按段编码，这里统一编码后比较。 */
-function approvalResource(resourceId: string, relative: string) {
-  return [resourceId, ...relative.split('/').map(encodeURIComponent)].join('/');
-}
-
-function connect(id: string, filename: string, target: { base: string; resource: string }, token: string) {
+function connect(id: string, filename: string, target: { base: string; resource: string }, token: string,
+  refreshApprovals: () => void) {
   let stopped = false;
   let watching = false;
   let writing = false;
@@ -98,19 +114,24 @@ function connect(id: string, filename: string, target: { base: string; resource:
     let delay = 0;
     let retry = true;
     try {
+      const account = useDataSourceStore.getState().account;
       const { status, data } = await sourceRequest<SharedDutySnapshot & { approvalId?: string }>(
         endpoint + 'sheet/' + target.resource,
-        { ...options, method: 'PUT', data: batch },
+        { ...options, method: 'PUT', data: account ? batch : {
+          ...batch, anonymousSubmitter: anonymousSubmitter(target.base),
+        } },
       );
       if (!active()) return;
       if (status === 202) {
         const approvalId = data?.approvalId;
         if (approvalId) store().markSharedDutyApproval(id, batch.id, approvalId);
         clearError();
+        refreshApprovals();
         return;
       }
       store().receiveSharedDuty(id, filename, parseSnapshot(data), { id: batch.id, conflict: status === 409 });
       if (status !== 409) clearError();
+      if (status === 200 && local.pending.some(item => item.submitted)) refreshApprovals();
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       onError(error, submitFailure);
@@ -140,13 +161,11 @@ export function startSharedDutySync() {
   const connections = new Map<string, ReturnType<typeof connect>>();
   let approvalTimer: ReturnType<typeof setTimeout> | undefined;
   let polling = false;
+  let stopped = false;
 
-  /**
-   * 已登录时再用待审队列兜底：批次不在队列里即视为已批复。
-   * 未登录提交只能靠 watch 拉到的快照 `decisions` 判断，不需要这一步。
-   */
   const pollApprovals = async () => {
-    // 先排下一轮，避免中途提前返回把轮询停掉。
+    if (stopped) return;
+    clearTimeout(approvalTimer);
     approvalTimer = setTimeout(() => {
       approvalTimer = undefined;
       void pollApprovals();
@@ -155,24 +174,58 @@ export function startSharedDutySync() {
     const account = useDataSourceStore.getState().account;
     const duties = useDutyScheduleStore.getState().duties
       .filter(duty => duty.sharedAnnotations?.pending.some(batch => batch.submitted));
-    if (!account || !duties.length) return;
+    if (!duties.length) return;
     polling = true;
     try {
       const sources = useDataSourceStore.getState().sources;
       for (const duty of duties) {
-        const target = sharedDutyReference(duty.sourceFilename);
-        if (!target) continue;
+        const filename = duty.sourceFilename;
+        const target = sharedDutyReference(filename);
+        if (!target || !filename || stopped) continue;
         const source = sources.find(item => item.enabled && item.kind === 'service' && item.url === target.base);
         if (!source) continue;
-        const { status, data } = await sourceRequest<{ items: { id: string; resourceId: string; relative: string }[] }>(
-          'api/v1/duty-approvals/mine',
-          { base: target.base, token: source.token },
+        const [resourceId, ...segments] = target.resource.split('/');
+        const relative = segments.map(decodeURIComponent).join('/');
+        const submitted = (duty.sharedAnnotations?.pending ?? []).flatMap(batch =>
+          batch.submitted ? [{ id: batch.submitted, batchId: batch.id }] : [],
         );
-        if (status !== 200 || !Array.isArray(data?.items)) continue;
-        const ids = data.items
-          .filter(item => approvalResource(item.resourceId, item.relative) === target.resource)
-          .map(item => item.id);
-        useDutyScheduleStore.getState().syncSharedDutyApprovals(duty.id, ids);
+        const options = { base: target.base, token: source.token };
+        const isCurrent = () => !stopped && useDataSourceStore.getState().sources.some(entry =>
+          entry.id === source.id && entry.enabled && entry.kind === 'service'
+          && entry.url === source.url && entry.token === source.token);
+        for (let start = 0; start < submitted.length && isCurrent(); start += 200) {
+          const submissions = submitted.slice(start, start + 200);
+          const checkedIds = submissions.map(submission => submission.id);
+          try {
+            type Adjusted = Record<string, Record<string, DutyAnnotation>>;
+            const { status, data } = await sourceRequest<{ activeIds: string[]; adjusted?: Adjusted; adjustedBefore?: Adjusted }>('api/v1/duty-approvals/status', {
+              ...options, method: 'POST', data: { resourceId, relative, submissions },
+            });
+            if (status === 200 && Array.isArray(data?.activeIds) && data.activeIds.every(id => checkedIds.includes(id))
+              && isCurrent()) {
+              const validAdjustments = (values?: Adjusted) => Object.fromEntries(
+                Object.entries(values ?? {}).filter(([id, annotations]) => data.activeIds.includes(id)
+                  && annotations && typeof annotations === 'object' && !Array.isArray(annotations)),
+              );
+              useDutyScheduleStore.getState().syncSharedDutyApprovals(duty.id, filename, checkedIds, data.activeIds,
+                validAdjustments(data.adjusted), validAdjustments(data.adjustedBefore));
+            }
+          } catch (error) {
+            // 旧服务台仅为登录账号提供查询接口。网络错误不能视为待审列表为空。
+            if (!account || !(error instanceof Error) || !error.message.includes('电脑服务接口不存在')) continue;
+            try {
+              const { status, data } = await sourceRequest<{ items: { id: string }[] }>('api/v1/duty-approvals/mine', {
+                ...options, account: account.token,
+              });
+              if (status === 200 && Array.isArray(data?.items) && data.items.every(item => typeof item?.id === 'string')
+                && isCurrent() && useDataSourceStore.getState().account?.token === account.token) {
+                useDutyScheduleStore.getState().syncSharedDutyApprovals(duty.id, filename, checkedIds, data.items.map(item => item.id));
+              }
+            } catch {
+              // 保留状态，下一轮重试。
+            }
+          }
+        }
       }
     } catch {
       // 待审列表读取失败不影响主同步，下一轮再试。
@@ -193,7 +246,9 @@ export function startSharedDutySync() {
       let connection = connections.get(duty.id);
       if (connection?.token !== source.token || connection?.filename !== duty.sourceFilename) {
         connection?.stop();
-        connection = connect(duty.id, duty.sourceFilename, target, source.token);
+        connection = connect(duty.id, duty.sourceFilename, target, source.token, () => {
+          if (!polling) void pollApprovals();
+        });
         connections.set(duty.id, connection);
       }
       connection.kick();
@@ -207,14 +262,19 @@ export function startSharedDutySync() {
   };
   const unsubscribeDuties = useDutyScheduleStore.subscribe(sync);
   const unsubscribeSources = useDataSourceStore.subscribe(sync);
-  document.addEventListener('visibilitychange', sync);
-  window.addEventListener('online', sync);
+  const refresh = () => {
+    sync();
+    if (!polling) void pollApprovals();
+  };
+  document.addEventListener('visibilitychange', refresh);
+  window.addEventListener('online', refresh);
   sync();
   return () => {
     unsubscribeDuties();
     unsubscribeSources();
-    document.removeEventListener('visibilitychange', sync);
-    window.removeEventListener('online', sync);
+    stopped = true;
+    document.removeEventListener('visibilitychange', refresh);
+    window.removeEventListener('online', refresh);
     clearTimeout(approvalTimer);
     approvalTimer = undefined;
     for (const connection of connections.values()) connection.stop();

@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { DutyRoleAssignment } from '../../types';
 import Modal from '../../components/Modal';
 import {
-  addRoleDraft, createRoleDrafts, finishRoleEdits, postKindRank, removeRoleDraft, renameRoleDraft,
+  addRoleDraft, createRoleDrafts, finishRoleEdits, postKindRank, removeRoleLabel, removeRoleDraft, renameRoleDraft,
   roleGroupLabel, roleShiftCategory, roleShiftLabel, updateRoleDraftShift,
   RoleDraft, RoleNameChange, RoleShiftCategory,
 } from '../../utils/dutyRoleEdits';
@@ -104,7 +104,7 @@ const RoleEditModal: React.FC<RoleEditModalProps> = ({ open, date, roles, onSave
 
   const removeLabel = (rowIdx: number, postIndex: number) => {
     setList((prev) => prev.map((draft, i) => (i === rowIdx
-      ? { ...draft, posts: draft.posts.filter((_, j) => j !== postIndex) }
+      ? removeRoleLabel(draft, postIndex)
       : draft)));
   };
 
@@ -145,7 +145,7 @@ const RoleEditModal: React.FC<RoleEditModalProps> = ({ open, date, roles, onSave
 
       <div className="flex-1 min-h-0 overflow-y-auto p-5 space-y-4">
         {date && <p className="text-xs text-gray-500 dark:text-gray-400">{date} 的岗位划分</p>}
-        <p className="text-xs text-gray-500 dark:text-gray-400">一个姓名可挂多个岗位标签；岗位名称改动会应用到此值班表全部日期和班组，人员姓名仅修改当天。</p>
+        <p className="text-xs text-gray-500 dark:text-gray-400">每人可有多个岗位。改名会同步到所有日期和班组。清空岗位保留姓名，清空姓名仅从当天岗位名单移除。</p>
         {error && <p role="alert" className="text-xs text-red-600 dark:text-red-400">{error}</p>}
         {list.length === 0 && (
           <p className="text-center text-sm text-gray-500 dark:text-gray-400 py-6">当天暂未导入岗位划分，可在下方新增白班或夜班</p>
@@ -214,13 +214,13 @@ const RoleEditModal: React.FC<RoleEditModalProps> = ({ open, date, roles, onSave
                           <input
                             aria-label={label.postIndex === null ? `${person.name || '值班长'}的岗位标签` : `${person.name}的岗位标签`}
                             value={label.name}
-                            placeholder="岗位名"
+                            placeholder="空岗位"
                             title={label.name}
                             onChange={(e) => setList((prev) => renameRoleDraft(prev, idx, label.postIndex, e.target.value))}
                             style={{ width: `${Math.max(4.6, (label.name || '').length + 1)}em` }}
                             className="min-w-0 max-w-full border-0 bg-transparent text-xs text-gray-700 dark:text-gray-100 placeholder-gray-400 focus:outline-none"
                           />
-                          {label.postIndex !== null ? (
+                          {label.postIndex !== null && (label.name || !person.name || person.labels.length > 1) ? (
                             <button
                               onClick={() => removeLabel(idx, label.postIndex!)}
                               title="删除该标签"

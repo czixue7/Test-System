@@ -1,3 +1,4 @@
+import OverlayScrollbars from './components/OverlayScrollbars';
 import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import { useQuestionBankStore } from './store/questionBankStore';
@@ -25,6 +26,7 @@ const DownloadBanks = lazy(() => import('./pages/DownloadBanks'));
 const ManageBanks = lazy(() => import('./pages/ManageBanks'));
 const DutySchedule = lazy(() => import('./pages/DutySchedule'));
 const DutyApprovals = lazy(() => import('./pages/DutyApprovals'));
+const DutyRules = lazy(() => import('./pages/DutyRules'));
 const KnowledgeBase = lazy(() => import('./pages/KnowledgeBase'));
 const KnowledgeItemView = lazy(() => import('./pages/KnowledgeItemView'));
 const PreDrill = lazy(() => import('./pages/PreDrill'));
@@ -138,6 +140,7 @@ const App: React.FC = () => {
 
   return (
     <>
+      <OverlayScrollbars />
       <Toast />
       <DebugConsole />
       <BrowserRouter
@@ -167,6 +170,7 @@ const App: React.FC = () => {
             <Route path="/manage-banks" element={<ManageBanks />} />
             <Route path="/duty" element={<DutySchedule />} />
             <Route path="/duty-approvals" element={<DutyApprovals />} />
+            <Route path="/duty-rules" element={<DutyRules />} />
             <Route path="/placeholder" element={<KnowledgeBase />} />
             <Route path="/knowledge-item/:id" element={<KnowledgeItemView />} />
             <Route path="/pre-drill" element={<PreDrill />} />

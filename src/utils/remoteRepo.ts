@@ -105,6 +105,20 @@ export function releaseMetadataUrl(source: DataSourceEntry): string {
     ? `${source.url}/releases.json`
     : `https://api.github.com/repos/${owner}/${repo}/releases?per_page=20`;
 }
+
+async function readBrowserGiteeFile(url: string): Promise<ArrayBuffer | undefined> {
+  if (typeof location === "undefined") return undefined;
+  const raw = parseRepositoryRaw(url);
+  if (raw?.kind !== "gitee") return undefined;
+  const api = new URL(`https://gitee.com/api/v5/repos${new URL(raw.url).pathname}/contents/${raw.path}`);
+  api.searchParams.set("ref", decodeURIComponent(raw.branch));
+  const response = await fetch(api.href, { cache: "no-store", signal: AbortSignal.timeout(30000) });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  const file = await response.json();
+  if (file?.encoding !== "base64" || typeof file.content !== "string") throw new Error("Gitee 文件内容格式无效");
+  return Uint8Array.from(atob(file.content), char => char.charCodeAt(0)).buffer;
+}
+
 export async function fetchRemoteText(
   candidates: string | string[],
   scope?: "repository",
@@ -125,6 +139,8 @@ export async function fetchRemoteText(
           url,
           bearerToken: token,
         }), text => ({ status: 200, bodyNote: `已收到文本，${text.length} 字符` }));
+      const repositoryFile = token ? undefined : await readBrowserGiteeFile(url);
+      if (repositoryFile) return new TextDecoder().decode(repositoryFile);
       const response = await fetch(url, {
         cache: "no-store",
         signal: AbortSignal.timeout(30000),
@@ -178,6 +194,8 @@ export async function fetchRemoteBytes(
         if (Array.isArray(data)) return new Uint8Array(data).buffer;
         return new Uint8Array(data).buffer;
       }
+      const repositoryFile = token ? undefined : await readBrowserGiteeFile(url);
+      if (repositoryFile) return repositoryFile;
       const response = await fetch(url, {
         cache: "no-store",
         signal: AbortSignal.timeout(60000),

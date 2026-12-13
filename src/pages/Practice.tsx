@@ -1,7 +1,7 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useMemo, useState, useEffect, useCallback, useRef } from 'react';
 import { useBackNavigation } from '../hooks/useBackNavigation';
 import QuestionStem from '../components/QuestionStem';
-import QuestionWorkspace from '../components/QuestionWorkspace';
+import QuestionWorkspace, { type QuestionTone } from '../components/QuestionWorkspace';
 import QuestionFields, { isChoiceQuestion, ReferenceAnswer } from '../components/QuestionFields';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuestionBankStore } from '../store/questionBankStore';
@@ -31,7 +31,7 @@ const shuffleArray = <T,>(array: T[]): T[] => {
 const Practice: React.FC = () => {
   const { bankId, mode } = useParams<{ bankId: string; mode: string }>();
   const { getBank } = useQuestionBankStore();
-  const { setAnswer, getAnswer, confirmAnswer, getResult, startExam, loadExamProgress, saveExamProgress, restoreExamProgress, clearExamProgress } = useExamStore();
+  const { examState, setAnswer, getAnswer, confirmAnswer, getResult, startExam, loadExamProgress, saveExamProgress, restoreExamProgress, clearExamProgress } = useExamStore();
   const { addRecord } = useRecordStore();
   const { markQuestionsDone, resetDoneQuestions } = useSettingsStore();
   const { showSuccess } = useToast();
@@ -330,12 +330,19 @@ const Practice: React.FC = () => {
     }
   };
 
-  const handleGoToQuestion = (index: number) => {
+  const results = examState?.results;
+  const questionNumbers = useMemo(() => practiceQuestions.map<{ id: string; tone: QuestionTone }>(question => {
+    const grade = results?.get(question.id);
+    return { id: question.id, tone: !grade?.isConfirmed ? 'idle'
+      : grade.isCorrect === 2 ? 'correct' : grade.isCorrect === 1 ? 'partial' : 'wrong' };
+  }), [practiceQuestions, results]);
+
+  const handleGoToQuestion = useCallback((index: number) => {
     const question = practiceQuestions[index];
     if (isSubmitting || !question) return;
     setPracticeIndex(index);
     setShowAnswer(getResult(question.id)?.isConfirmed || false);
-  };
+  }, [practiceQuestions, isSubmitting, getResult]);
 
   useSwipeElement(swipeRef, {
     onSwipeLeft: () => {
@@ -430,11 +437,7 @@ const Practice: React.FC = () => {
         backLabel="返回"
         onBack={handleGoBack}
         index={practiceIndex}
-        questions={practiceQuestions.map(question => {
-          const grade = getResult(question.id);
-          return { id: question.id, tone: !grade?.isConfirmed ? 'idle'
-            : grade.isCorrect === 2 ? 'correct' : grade.isCorrect === 1 ? 'partial' : 'wrong' };
-        })}
+        questions={questionNumbers}
         onSelect={handleGoToQuestion}
         contentRef={swipeRef}
         footerCenter={

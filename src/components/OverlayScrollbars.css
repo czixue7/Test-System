@@ -1,0 +1,11 @@
+* { scrollbar-width: none !important; scrollbar-gutter: auto !important; }
+*::-webkit-scrollbar { display: none !important; width: 0 !important; height: 0 !important; }
+/* All scrollbar chrome is a fixed portal. It never takes width, height, margin or gutter from a pane. */
+[data-overlay-scrollbars] { position: fixed; inset: 0; z-index: 2147483646; pointer-events: none; contain: layout style; }
+.overlay-scrollbar { position: absolute; pointer-events: auto; touch-action: none; border-radius: 8px; outline: 0; opacity: .5; transition: opacity .15s, background .15s; }
+.overlay-scrollbar:hover, .overlay-scrollbar:focus-visible, .overlay-scrollbar.is-dragging { opacity: 1; background: color-mix(in srgb, var(--scroll-thumb, #8496ae) 12%, transparent); }
+.overlay-scrollbar-thumb { position: absolute; display: block; background: var(--scroll-thumb, #8496ae); border-radius: 10px; }
+.axis-y .overlay-scrollbar-thumb { left: 2px; width: 4px; }
+.axis-x .overlay-scrollbar-thumb { top: 2px; height: 4px; }
+.overlay-scrollbar:hover .overlay-scrollbar-thumb, .overlay-scrollbar:focus-visible .overlay-scrollbar-thumb, .overlay-scrollbar.is-dragging .overlay-scrollbar-thumb { background: var(--scroll-hover, #4298d3); }
+.overlay-scrollbar:focus-visible { box-shadow: 0 0 0 1px var(--accent, #4298d3); }

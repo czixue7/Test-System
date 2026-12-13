@@ -1,0 +1,66 @@
+.duty-detail-badge {
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  flex-shrink: 0;
+}
+.duty-detail-badge-letter {
+  font-size: 15px;
+  font-weight: 800;
+  line-height: 1;
+}
+.duty-detail-badge-sub {
+  font-size: 8px;
+  opacity: 0.9;
+  line-height: 1;
+  margin-top: 3px;
+  letter-spacing: 0.05em;
+}
+.duty-detail-badge--A { background: linear-gradient(160deg, #f97316, #ea580c); }
+.duty-detail-badge--B { background: linear-gradient(160deg, #3b82f6, #2563eb); }
+.duty-detail-badge--C { background: linear-gradient(160deg, #a855f7, #9333ea); }
+.duty-detail-badge--D { background: linear-gradient(160deg, #10b981, #059669); }
+.duty-detail-badge--L { background: linear-gradient(160deg, #94a3b8, #64748b); }
+.duty-detail-section--A { --section-accent: #fb923c; --section-wash: rgba(249, 115, 22, 0.09); }
+.duty-detail-section--B { --section-accent: #60a5fa; --section-wash: rgba(59, 130, 246, 0.12); }
+.duty-detail-section--C { --section-accent: #c084fc; --section-wash: rgba(168, 85, 247, 0.10); }
+.duty-detail-section--D { --section-accent: #34d399; --section-wash: rgba(16, 185, 129, 0.10); }
+.duty-detail-section--L { --section-accent: #94a3b8; --section-wash: rgba(148, 163, 184, 0.08); }
+.duty-detail-section { background-color: #f5f8ff; background-image: linear-gradient(110deg, var(--section-wash), transparent 80%); box-shadow: inset 3px 0 0 var(--section-accent); }
+:is(.dark, [data-theme="dark"]) .duty-detail-section { background-color: #203354; background-image: linear-gradient(110deg, var(--section-wash), transparent 80%); }
+.duty-section-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.duty-group-title { font-size: 15px; font-weight: 650; color: #1e293b; }
+:is(.dark, [data-theme="dark"]) .duty-group-title { color: #f1f5f9; }
+.duty-detail-badge { width: 34px; height: 34px; border-radius: 10px; }
+.duty-detail-badge-letter { font-size: 19px; font-weight: 700; }
+.duty-shift-label { display: inline-flex; align-items: center; gap: 5px; padding: 5px 10px; border-radius: 8px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.duty-shift-label--day { color: #c2410c; background: #ffedd5; border: 1px solid #fed7aa; }
+.duty-shift-label--night { color: #7e22ce; background: #f3e8ff; border: 1px solid #e9d5ff; }
+:is(.dark, [data-theme="dark"]) .duty-shift-label--day { color: #ffcf90; background: #fb923c18; border-color: #fb923c60; }
+:is(.dark, [data-theme="dark"]) .duty-shift-label--night { color: #e0c4ff; background: #a855f71c; border-color: #c084fc60; }
+
+/* 岗位人员和休息人员共用一个流式行；只在空间不足时整块换行。 */
+.duty-people { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+/* 一个人员有多个标签时，卡片底色按 2:1:1 分段（首标签占一半），用颜色块暗示还有别的标签 */
+/* 配色由 dutyTagColors.ts 注入 --duty-tag-* 变量：优先取值班表 JSON 的 tagColors，缺省用内置默认值 */
+.duty-person-chip { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 4px; padding: 4px 6px; border: 1px solid var(--duty-tag-neutral-border); border-radius: 6px; color: var(--duty-tag-neutral); background: var(--duty-tag-neutral-bg); font-size: 12px; line-height: 18px; white-space: nowrap; max-width: 100%; }
+.duty-person-role { font-size: 11px; color: inherit; }
+.duty-person-chip--leader { color: var(--duty-tag-leader); border-color: var(--duty-tag-leader-border); background: var(--duty-tag-leader-bg); }
+.duty-person-chip--post { color: var(--duty-tag-patrol); border-color: var(--duty-tag-patrol-border); background: var(--duty-tag-patrol-bg); white-space: normal; overflow-wrap: anywhere; }
+.duty-person-chip--cleaning { color: var(--duty-tag-cleaning); border-color: var(--duty-tag-cleaning-border); background: var(--duty-tag-cleaning-bg); }
+.duty-person-chip--report { color: var(--duty-tag-report); border-color: var(--duty-tag-report-border); background: var(--duty-tag-report-bg); }
+.duty-person-chip--rest { color: var(--duty-tag-rest); border-color: var(--duty-tag-rest-border); background: var(--duty-tag-rest-bg); }
+.duty-person-chip--cross { color: var(--duty-tag-cross); border-color: var(--duty-tag-cross-border); background: var(--duty-tag-cross-bg); }
+
+/* 只让人员名字区域可点击：卡片标题、演练内容不触发弹窗 */
+.duty-people--clickable { cursor: pointer; border-radius: 8px; padding: 2px; margin: -2px; transition: background-color 0.18s ease, box-shadow 0.18s ease; }
+.duty-people--clickable:hover { background: rgba(96, 165, 250, 0.12); box-shadow: 0 0 0 1px rgba(96, 165, 250, 0.35); }
+.duty-people--clickable:focus-visible { outline: 2px solid #60a5fa; outline-offset: 2px; }
+:is(.dark, [data-theme="dark"]) .duty-people--clickable:hover { background: rgba(96, 165, 250, 0.18); }
+.duty-person-chip-extra { margin-left: 2px; padding: 0 4px; border-radius: 4px; background: rgba(100, 116, 139, 0.16); font-size: 10px; line-height: 16px; }
+:is(.dark, [data-theme="dark"]) .duty-person-chip-extra { background: rgba(255, 255, 255, 0.16); }

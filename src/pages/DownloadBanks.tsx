@@ -75,7 +75,7 @@ const DownloadBanks: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      const index = await fetchBankIndex();
+      const index = await fetchBankIndex(setError);
       const banks = useQuestionBankStore.getState().banks;
       
       if (index) {
@@ -137,7 +137,6 @@ const DownloadBanks: React.FC = () => {
         
         setBankList(allBanks);
       } else {
-        setError('无法获取题库索引文件');
         showError('获取题库列表失败，请检查网络连接');
       }
     } catch (err) {

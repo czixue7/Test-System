@@ -244,6 +244,7 @@ export type DutyRolePostKind = 'patrol' | 'cleaning' | 'report' | 'rest';
 export interface DutyRolePost {
   name: string;    // 标签名，如 (左)柴发+一层 / 做表 / 休息
   person: string;  // 该标签人员
+  zoneId?: string; // 自动巡检分配时用于区分不同父级下的同名区域
   kind?: DutyRolePostKind;
 }
 
@@ -274,7 +275,7 @@ export interface SharedDutySnapshot {
 }
 export interface SharedDutyBatch {
   id: string;
-  changes: Record<string, { expected: string | null; value: DutyAnnotation }>;
+  changes: Record<string, { expected: string | null; value: DutyAnnotation; before?: DutyAnnotation; reference?: DutyAnnotation }>;
   /** 已提交管理员审核时的审批单 ID；存在时客户端不再重复上传这一批 */
   submitted?: string;
 }
@@ -300,6 +301,57 @@ export interface DutyTagColors {
   dark?: Record<string, DutyTagColorValue>;
 }
 
+/** 巡检区域树节点：可多层，只有最末层带权重，父节点仅用于聚合显示。 */
+export interface DutyRuleZone {
+  id: string;
+  name: string;
+  parentId?: string;
+  weight?: number;
+}
+
+/** 白班 / 夜班的一个岗位标签；巡检标签可关联到区域的最末层节点。 */
+export interface DutyRuleTag {
+  id: string;
+  name: string;
+  kind: DutyRolePostKind;
+  zoneId?: string;
+  tagId?: string;
+}
+
+/** 演练名单中的一项。 */
+export interface DutyRuleDrill {
+  name: string;
+  week?: number;
+  scene?: string;
+  major?: string;
+}
+
+/** 某班组的固定人员名单。 */
+export interface DutyRuleRoster {
+  group: string;
+  members: string[];
+}
+
+/** 循环顺序：班组、值班长、岗位标签按这里列出的顺序轮换。 */
+export interface DutyRuleRotation {
+  anchorDate: string;
+  groupOrder: string[];
+  leaders: { white: string[]; night: string[] };
+  posts: { white: string[]; night: string[] };
+}
+
+/** 值班规则：与服务端 `.{workbook}.rules.json` 侧车文件同构。 */
+export interface DutyRules {
+  schema: 1;
+  zones: DutyRuleZone[];
+  tagLibrary?: Array<{ id: string; name: string; kind: Exclude<DutyRolePostKind, 'patrol'> }>;
+  shifts: { white: DutyRuleTag[]; night: DutyRuleTag[] };
+  drills: DutyRuleDrill[];
+  roster: DutyRuleRoster[];
+  rotation: DutyRuleRotation;
+  updatedAt: number;
+}
+
 // 一份值班表（可包含多天、多班次）
 export interface DutySchedule {
   id: string;
@@ -321,6 +373,8 @@ export interface DutySchedule {
   /** 上次发布版本的岗位划分：用于自动更新时识别用户自己改过的标注 */
   sourceRoles?: DutyRoleAssignment[];
   locallyEdited?: boolean;
+  /** 本机上实际保存的编辑，关联到服务台时可转成共享标注。 */
+  localDutyEdits?: Record<string, { before: DutyAnnotation; value: DutyAnnotation }>;
   sharedAnnotations?: SharedDutyState;
   /** 本地记录使用的解析器能力版本；低于当前版本时自动更新会重新下载补全新字段 */
   parsedVersion?: number;

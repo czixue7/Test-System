@@ -30,136 +30,12 @@
   .dark .duty-month-arrow:hover { background: #29446f; border-color: #60a5fa; }
 }
 
-/* 日期仍为 48px。底部统一为 18px，避免分数行高和字体差异造成徽记错位。 */
-.duty-day {
-  --day-surface: #fff;
-  --day-ink: #334155;
-  --day-muted-surface: #eef2f6;
-  --day-muted-ink: #64748b;
-  --day-selected-surface: #eaf0ff;
-  --day-accent: #3b82f6;
-  --band-A: #c2410c;
-  --band-B: #2563eb;
-  --band-C: #7e22ce;
-  --band-D: #047857;
-  --band-other: #475569;
-  padding: 0;
-  border: 0;
-  height: 48px;
-  min-width: 0;
-  box-sizing: border-box;
-  grid-template-columns: minmax(0, 1fr);
-  overflow: hidden;
-}
-.dark .duty-day {
-  --day-surface: #263c60;
-  --day-ink: #edf4ff;
-  --day-muted-surface: #1e2e4c;
-  --day-muted-ink: #b6c6df;
-  --day-selected-surface: #294b7d;
-  --day-accent: #93b4ff;
-}
-.duty-day.duty-day--has { padding: 0; grid-template-rows: minmax(0, 1fr) 18px; gap: 0; }
-.duty-day--has .duty-day-num { width: 100%; min-width: 0; min-height: 0; margin: 0; padding: 0; }
-.duty-day.duty-day--past { background: var(--day-muted-surface); }
-.dark .duty-day.duty-day--past { box-shadow: inset 0 0 0 1px #344b70; }
-.duty-day.duty-day--past .duty-day-num { color: var(--day-muted-ink); }
-.duty-day.duty-day--future { background: var(--day-surface); box-shadow: inset 0 0 0 1px #e2e8f0; }
-.dark .duty-day.duty-day--future { box-shadow: inset 0 0 0 1px #49648e; }
-.duty-day.duty-day--future .duty-day-num { color: var(--day-ink); }
-.duty-day.duty-day--weekend .duty-day-num { color: #e25473; }
-.dark .duty-day.duty-day--future.duty-day--weekend .duty-day-num { color: #f9a8d4; }
-/* 整条色带只绘制一张分色背景，班组交界处渐变过渡，上下边缘和圆角统一裁切；子项仅显示文字。 */
-.duty-day .duty-day-badges { position: absolute; inset: auto 0 0; gap: 0; width: 100%; height: 18px; min-height: 0; margin: 0; padding: 0; border: 0; border-radius: 0; align-self: stretch; grid-template-rows: minmax(0, 1fr); background-repeat: no-repeat; background-size: 100% 100%; }
-.duty-day .duty-day-badge { display: block; margin: 0; padding: 0; height: 18px; min-height: 0; border: 0; border-radius: 0; line-height: 18px; text-align: center; letter-spacing: 0; opacity: 1; background: none; color: #fff; }
-/* 过去日期保持淡色（刻意弱化），仅把紫/绿的色相拉开一点，保证仍能分辨。 */
-.duty-day.duty-day--past { --band-A: #fed7aa; --band-B: #bfdbfe; --band-C: #d8b4fe; --band-D: #86efac; --band-other: #dbe3ec; }
-.dark .duty-day.duty-day--past { --band-A: #824b25; --band-B: #335891; --band-C: #64418a; --band-D: #1d665d; --band-other: #405577; }
-.duty-day-badge[data-group="A"] { --tag-ink: #9a3412; }
-.duty-day-badge[data-group="B"] { --tag-ink: #1e40af; }
-.duty-day-badge[data-group="C"] { --tag-ink: #6b21a8; }
-.duty-day-badge[data-group="D"] { --tag-ink: #065f46; }
-.dark .duty-day-badge[data-group="A"] { --tag-ink: #ffedd5; }
-.dark .duty-day-badge[data-group="B"] { --tag-ink: #dbeafe; }
-.dark .duty-day-badge[data-group="C"] { --tag-ink: #f3e8ff; }
-.dark .duty-day-badge[data-group="D"] { --tag-ink: #d1fae5; }
-.duty-day.duty-day--past .duty-day-badge { color: var(--tag-ink, var(--day-muted-ink)); }
-/* 过去日期保持清晰色相；今天使用品牌蓝，选中另用描边。 */
-.duty-day.duty-day--selected,
-.dark .duty-day.duty-day--selected {
-  background: var(--day-selected-surface);
-  box-shadow: none;
-}
-/* 选中描边只包住数字区，避免覆盖色带两端及下边缘。 */
-.duty-day.duty-day--selected::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  box-sizing: border-box;
-  border: 2px solid var(--day-accent);
-  border-radius: inherit;
-  pointer-events: none;
-}
-.duty-day.duty-day--has.duty-day--selected::after {
-  bottom: 18px;
-  border-bottom: 0;
-  border-radius: 10px 10px 0 0;
-}
-.duty-day.duty-day--selected .duty-day-num,
-.dark .duty-day.duty-day--selected .duty-day-num { color: var(--day-accent); text-shadow: none; }
-.duty-day.duty-day--past.duty-day--selected { background: var(--day-muted-surface); }
-.duty-day.duty-day--past.duty-day--selected .duty-day-num { color: var(--day-muted-ink); }
-.duty-day.duty-day--today,
-.dark .duty-day.duty-day--today { background: linear-gradient(160deg, #3266cf, #2553bb); box-shadow: inset 0 0 0 1px #76a5ff; }
-.duty-day.duty-day--today .duty-day-num,
-.dark .duty-day.duty-day--today .duty-day-num { color: #fff; font-weight: 700; text-shadow: none; }
-.duty-day.duty-day--today .duty-day-badge { color: #fff; }
-.duty-day.duty-day--today.duty-day--selected,
-.dark .duty-day.duty-day--today.duty-day--selected { box-shadow: none; }
 
 /* 蓝色卡片底与其他页面一致，班组色用轻色晕和侧线表达，避免深棕灰铺满。 */
 .duty-detail-card,
 .dark .duty-detail-card { background-image: none; }
 .dark .duty-detail-card { background-color: #17213c; border-color: #344b70; }
-.duty-detail-section--A { --section-accent: #fb923c; --section-wash: rgba(249, 115, 22, 0.09); }
-.duty-detail-section--B { --section-accent: #60a5fa; --section-wash: rgba(59, 130, 246, 0.12); }
-.duty-detail-section--C { --section-accent: #c084fc; --section-wash: rgba(168, 85, 247, 0.10); }
-.duty-detail-section--D { --section-accent: #34d399; --section-wash: rgba(16, 185, 129, 0.10); }
-.duty-detail-section--L { --section-accent: #94a3b8; --section-wash: rgba(148, 163, 184, 0.08); }
-.duty-detail-section { background-color: #f5f8ff; background-image: linear-gradient(110deg, var(--section-wash), transparent 80%); box-shadow: inset 3px 0 0 var(--section-accent); }
-.dark .duty-detail-section { background-color: #203354; background-image: linear-gradient(110deg, var(--section-wash), transparent 80%); }
-.duty-section-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
-.duty-group-title { font-size: 15px; font-weight: 650; color: #1e293b; }
-.dark .duty-group-title { color: #f1f5f9; }
-.duty-detail-badge { width: 34px; height: 34px; border-radius: 10px; }
-.duty-detail-badge-letter { font-size: 19px; font-weight: 700; }
-.duty-shift-label { display: inline-flex; align-items: center; gap: 5px; padding: 5px 10px; border-radius: 8px; font-size: 12px; font-weight: 600; white-space: nowrap; }
-.duty-shift-label--day { color: #c2410c; background: #ffedd5; border: 1px solid #fed7aa; }
-.duty-shift-label--night { color: #7e22ce; background: #f3e8ff; border: 1px solid #e9d5ff; }
-.dark .duty-shift-label--day { color: #ffcf90; background: #fb923c18; border-color: #fb923c60; }
-.dark .duty-shift-label--night { color: #e0c4ff; background: #a855f71c; border-color: #c084fc60; }
 
-/* 岗位人员和休息人员共用一个流式行；只在空间不足时整块换行。 */
-.duty-people { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
-/* 一个人员有多个标签时，卡片底色按 2:1:1 分段（首标签占一半），用颜色块暗示还有别的标签 */
-/* 配色由 dutyTagColors.ts 注入 --duty-tag-* 变量：优先取值班表 JSON 的 tagColors，缺省用内置默认值 */
-.duty-person-chip { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 4px; padding: 4px 6px; border: 1px solid var(--duty-tag-neutral-border); border-radius: 6px; color: var(--duty-tag-neutral); background: var(--duty-tag-neutral-bg); font-size: 12px; line-height: 18px; white-space: nowrap; max-width: 100%; }
-.duty-person-role { font-size: 11px; color: inherit; }
-.duty-person-chip--leader { color: var(--duty-tag-leader); border-color: var(--duty-tag-leader-border); background: var(--duty-tag-leader-bg); }
-.duty-person-chip--post { color: var(--duty-tag-patrol); border-color: var(--duty-tag-patrol-border); background: var(--duty-tag-patrol-bg); white-space: normal; overflow-wrap: anywhere; }
-.duty-person-chip--cleaning { color: var(--duty-tag-cleaning); border-color: var(--duty-tag-cleaning-border); background: var(--duty-tag-cleaning-bg); }
-.duty-person-chip--report { color: var(--duty-tag-report); border-color: var(--duty-tag-report-border); background: var(--duty-tag-report-bg); }
-.duty-person-chip--rest { color: var(--duty-tag-rest); border-color: var(--duty-tag-rest-border); background: var(--duty-tag-rest-bg); }
-.duty-person-chip--cross { color: var(--duty-tag-cross); border-color: var(--duty-tag-cross-border); background: var(--duty-tag-cross-bg); }
-
-/* 只让人员名字区域可点击：卡片标题、演练内容不触发弹窗 */
-.duty-people--clickable { cursor: pointer; border-radius: 8px; padding: 2px; margin: -2px; transition: background-color 0.18s ease, box-shadow 0.18s ease; }
-.duty-people--clickable:hover { background: rgba(96, 165, 250, 0.12); box-shadow: 0 0 0 1px rgba(96, 165, 250, 0.35); }
-.duty-people--clickable:focus-visible { outline: 2px solid #60a5fa; outline-offset: 2px; }
-.dark .duty-people--clickable:hover { background: rgba(96, 165, 250, 0.18); }
-.duty-person-chip-extra { margin-left: 2px; padding: 0 4px; border-radius: 4px; background: rgba(100, 116, 139, 0.16); font-size: 10px; line-height: 16px; }
-.dark .duty-person-chip-extra { background: rgba(255, 255, 255, 0.16); }
 
 /* 人员标签弹窗：姓名列定宽，标签列统一左对齐 */
 .duty-tag-person { display: grid; grid-template-columns: 4.5em minmax(0, 1fr); align-items: start; gap: 10px; padding: 8px 10px; border-radius: 10px; background: #f2f6fd; }
@@ -337,7 +213,7 @@
 .update-log-heading { display: flex; align-items: center; justify-content: space-between; padding: 8px 10px; border-bottom: 1px solid #e2e8f0; color: #475569; font-size: 11px; font-weight: 600; }
 .update-log-heading small { margin-left: 5px; color: #64748b; font-weight: 400; }
 .update-log-heading button { padding: 1px 4px; color: #2563eb; }
-.update-log-list { height: 128px; max-height: 20vh; max-height: 20dvh; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; padding: 5px 10px; }
+.update-log-list { height: 128px; max-height: 20vh; max-height: 20dvh; overflow-y: auto; overscroll-behavior: contain; padding: 5px 10px; }
 .update-log-row { display: grid; grid-template-columns: 5px 55px minmax(0, 1fr); align-items: start; gap: 7px; padding: 5px 0; font: 11px/1.65 ui-monospace, Consolas, monospace; color: #475569; }
 .update-log-row time { color: #64748b; font-variant-numeric: tabular-nums; }
 .update-log-row > span:last-child { overflow-wrap: anywhere; white-space: pre-wrap; }

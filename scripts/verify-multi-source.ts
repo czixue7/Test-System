@@ -293,3 +293,32 @@ assert.equal(nativeAttempts, 1);
 delete (globalThis as any).window.__TAURI_INTERNALS__;
 assert(sourcesFingerprint());
 console.log("✓ 请求中修改来源丢弃旧索引，停止后续文本和安装包备用请求");
+
+const gitee = defaultSources().find(source => source.kind === "gitee")!;
+store.setState({ sources: [gitee] });
+Object.defineProperty(globalThis, "location", { configurable: true, value: new URL("http://127.0.0.1:1420") });
+const published = { ...item, downloadUrl: `${gitee.url}/raw/main/banks/demo.json` };
+const browserRequests: string[] = [];
+globalThis.fetch = (async input => {
+  const url = new URL(String(input));
+  browserRequests.push(url.pathname);
+  assert.match(url.pathname, /^\/api\/v5\/repos\//);
+  assert.equal(url.searchParams.get("ref"), "main");
+  return Response.json({
+    encoding: "base64",
+    content: Buffer.from(JSON.stringify({ systemBanks: [published], userBanks: [] })).toString("base64"),
+  });
+}) as typeof fetch;
+const browserIndex = await fetchConfiguredIndex("bank");
+assert.equal(browserIndex.systemBanks[0].name, published.name);
+assert.equal(browserRequests.length, 1);
+assert.match(browserRequests[0], /\/contents\/bank-index\.json$/);
+Reflect.deleteProperty(globalThis, "location");
+
+const missing = { id: "missing", kind: "service" as const, name: "旧服务台", url: "https://missing.test", token: "test-only-token", enabled: true };
+const broken = { ...missing, id: "broken", name: "返回空响应的服务台", url: "https://broken.test" };
+store.setState({ sources: [missing, broken] });
+globalThis.fetch = (async input => String(input).startsWith(missing.url)
+  ? new Response(null, { status: 404 }) : new Response(null, { status: 204 })) as typeof fetch;
+await assert.rejects(fetchConfiguredIndex("duty"), /无法获取值班表索引：旧服务台（.*接口不存在.*）、返回空响应的服务台（索引格式无效）/);
+console.log("✓ 浏览器通过 Gitee 文件接口读取索引；所有来源失败时保留逐源原因并处理空响应");

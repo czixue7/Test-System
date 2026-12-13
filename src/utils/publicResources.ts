@@ -10,6 +10,7 @@ import { getStoreValue, setStoreValue } from "./tauriStore";
 import { downloadPublishedDuty } from "./publishedDuty";
 import { mergePublishedDuty } from "./dutyAutoUpdate";
 import { preserveSharedAnnotations } from "./sharedDutyAnnotations";
+import { DUTY_PARSER_VERSION } from "./dutyParsers/types";
 
 /** Public catalog downloads never send local resources or a personal space ID. */
 export async function fetchPublicResources(
@@ -45,7 +46,9 @@ export async function fetchPublicResources(
     const old = bank
       ? useQuestionBankStore.getState().banks.find(b => b.sourceFilename === filename)
       : useDutyScheduleStore.getState().duties.find(d => d.sourceFilename === filename);
-    if (old?.sourceSha === item.sha && (!bank || canonicalJson((old as QuestionBank).images ?? []) === canonicalJson((item as BankIndexItem).images ?? []))) continue;
+    if (old?.sourceSha === item.sha && (bank
+      ? canonicalJson((old as QuestionBank).images ?? []) === canonicalJson((item as BankIndexItem).images ?? [])
+      : (old as DutySchedule).parsedVersion === DUTY_PARSER_VERSION)) continue;
     const before = old ? canonicalJson(old) : "";
     const url = resolveSourceResource(item.downloadUrl, config.url);
     let incoming: QuestionBank | DutySchedule;
@@ -70,6 +73,7 @@ export async function fetchPublicResources(
         ...duty,
         ...(previous ? mergePublishedDuty({ ...previous, sharedAnnotations: shared }, duty) : {}),
         sharedAnnotations: shared,
+        parsedVersion: DUTY_PARSER_VERSION,
         id: crypto.randomUUID(),
         createdAt: now,
         updatedAt: now

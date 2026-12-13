@@ -13,7 +13,7 @@ export function setAccountToken(next: string) {
 
 type DeskResponse = { status: number; body: string };
 
-async function call(method: "GET" | "POST", path: string, body?: unknown): Promise<DeskResponse> {
+async function call(method: "GET" | "POST" | "PUT", path: string, body?: unknown): Promise<DeskResponse> {
   const result = await invoke<DeskResponse>("desk_request", {
     method,
     path: `api/v1/${path}`,
@@ -41,6 +41,14 @@ export async function deskGet<T>(path: string): Promise<T> {
 
 export async function deskPost<T>(path: string, body?: unknown): Promise<T> {
   const result = await call("POST", path, body);
+  if (result.status >= 400) {
+    throw new Error(parse(result)?.error ?? `请求失败（${result.status}）`);
+  }
+  return parse(result) as T;
+}
+
+export async function deskPut<T>(path: string, body?: unknown): Promise<T> {
+  const result = await call("PUT", path, body);
   if (result.status >= 400) {
     throw new Error(parse(result)?.error ?? `请求失败（${result.status}）`);
   }

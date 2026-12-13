@@ -145,11 +145,16 @@ function hasServiceSource(): boolean {
 export function startDutyLiveSync(intervalMs = 60000): () => void {
   if (typeof window === 'undefined' || typeof document === 'undefined') return () => {};
   let stopped = false;
+  let checking = false;
   const tick = async () => {
-    if (stopped || document.visibilityState !== 'visible' || !hasServiceSource()) return;
-    // 先认领未绑定的本地值班表，自动更新才能覆盖到它们。
-    await bindUnlinkedDuties();
-    if (!stopped) await autoUpdateDuties({ quick: true });
+    if (stopped || checking || document.visibilityState !== 'visible' || !hasServiceSource()) return;
+    checking = true;
+    try {
+      await bindUnlinkedDuties();
+      if (!stopped) await autoUpdateDuties({ quick: true });
+    } finally {
+      checking = false;
+    }
   };
   const onVisible = () => {
     if (document.visibilityState === 'visible') void tick();
@@ -160,6 +165,7 @@ export function startDutyLiveSync(intervalMs = 60000): () => void {
   const timer = window.setInterval(() => void tick(), intervalMs);
   document.addEventListener('visibilitychange', onVisible);
   window.addEventListener('focus', onVisible);
+  window.addEventListener('online', onVisible);
   void tick();
   return () => {
     stopped = true;
@@ -167,13 +173,13 @@ export function startDutyLiveSync(intervalMs = 60000): () => void {
     window.clearInterval(timer);
     document.removeEventListener('visibilitychange', onVisible);
     window.removeEventListener('focus', onVisible);
+    window.removeEventListener('online', onVisible);
   };
 }
 
 /**
  * 把没有来源标记的本地值班表接到云端同名发布表。
- * 之前手动上传的表格不会随发布版本更新，也没有共享标注，改动无法同步给他人；
- * 认领后本地内容与发布版本的差异会转为待提交修改，管理员批复后其他人才能看到。
+ * 下载发布表作为底表，认领只携带已明确记录的本地编辑。
  */
 export async function bindUnlinkedDuties(): Promise<number> {
   const pending = useDutyScheduleStore
@@ -196,18 +202,19 @@ export async function bindUnlinkedDuties(): Promise<number> {
       const published = await downloadPublishedDuty(item);
       const latest = useDutyScheduleStore.getState().getDuty(duty.id);
       if (!latest || latest.sourceFilename) continue;
+      const snapshot = latest.locallyEdited ? await sharedSnapshot(item.filename) : undefined;
+      const unbound = useDutyScheduleStore.getState().getDuty(latest.id);
+      if (!unbound || unbound.sourceFilename || unbound.name !== item.name) continue;
       useDutyScheduleStore.getState().bindDutyToSource(
         latest.id,
         {
           sourceFilename: item.filename,
           sourceType: source,
           sourceSha: item.sha,
-          sourceDrills: published.drills,
-          sourceRoles: published.roles,
           parsedVersion: DUTY_PARSER_VERSION,
         },
         published,
-        await sharedSnapshot(item.filename),
+        snapshot,
       );
       bound++;
     } catch (error) {
@@ -217,7 +224,7 @@ export async function bindUnlinkedDuties(): Promise<number> {
   return bound;
 }
 
-/** 已绑定的表在认领时读取一次共享快照，差异的 expected 才能对上已有标注。 */
+/** 认领时取得共享标注版本，供本机明确保存过的编辑使用。 */
 async function sharedSnapshot(filename: string) {
   const target = sharedDutyReference(filename);
   if (!target) return undefined;
@@ -264,7 +271,8 @@ async function run(options: DutyAutoUpdateOptions): Promise<DutyAutoUpdateResult
       const refreshReference = !!(current.sharedAnnotations && current.locallyEdited);
       // 旧版本解析出的记录缺少后来新增的字段（如周演练）：即使哈希一致也要重新下载解析一次。
       const needsReparse = current.parsedVersion !== DUTY_PARSER_VERSION;
-      if (current.sourceSha && current.sourceSha === item.sha && !refreshReference && !needsReparse) {
+      if (current.sourceSha && current.sourceSha === item.sha && current.sourceFilename === item.filename
+        && !refreshReference && !needsReparse) {
         // 旧版可能先记下了新哈希和基准，却仍显示旧岗位。用已保存的基准修复未编辑的表。
         if (current.locallyEdited) continue;
         const roles = current.sourceRoles ?? current.roles;
@@ -275,7 +283,9 @@ async function run(options: DutyAutoUpdateOptions): Promise<DutyAutoUpdateResult
             drills: current.sourceDrills, roles: current.sourceRoles
           });
         }
-        if (changed && !current.sharedAnnotations) updatedNames.push(current.name);
+        if (changed && !sameDutyContent(dutyWithSharedAnnotations(current), dutyWithSharedAnnotations({
+          ...current, roles, drills,
+        }))) updatedNames.push(current.name);
         continue;
       }
 

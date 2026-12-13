@@ -14,7 +14,7 @@ type Approval = {
   current: Record<string, unknown>;
 };
 
-type DecideResult = { revision: number; applied: string[]; skipped: string[] };
+type DecideResult = { revision: number; applied: string[]; rejected: string[]; pending: string[] };
 
 const time = (n: number) => new Date(n * 1000).toLocaleString("zh-CN", { hour12: false });
 
@@ -75,17 +75,16 @@ export default function DutyApprovals() {
   useEffect(() => {
     // 切换审批项时默认全选，管理员可按需取消。
     setChecked(new Set(keys));
-    setMessage("");
   }, [activeId, keys.join("|")]);
 
-  const decide = async (approve: string[]) => {
-    if (!active) return;
+  const decide = async (approve: string[], reject: string[]) => {
+    if (!active || busy || (!approve.length && !reject.length)) return;
     setBusy(true);
     setError("");
     setMessage("");
     try {
-      const result = await deskPost<DecideResult>(`duty-approvals/${active.id}/decide`, { approve });
-      setMessage(`已应用 ${result.applied.length} 条，驳回 ${result.skipped.length} 条，共享版本更新为 r${result.revision}`);
+      const result = await deskPost<DecideResult>(`duty-approvals/${active.id}/decide`, { approve, reject });
+      setMessage(`已通过 ${result.applied.length} 项，已驳回 ${result.rejected.length} 项，剩余 ${result.pending.length} 项待审核`);
       await load();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -98,7 +97,7 @@ export default function DutyApprovals() {
     <section className="panel">
       <div className="panel-head">
         <h2>修改审核</h2>
-        <small>逐条勾选通过，未勾选的交给提交人重改</small>
+        <small>{items.length} 份提交，共 {items.reduce((sum, item) => sum + Object.keys(item.changes).length, 0)} 项修改</small>
         <button className="quiet" disabled={busy} onClick={() => void load()}>刷新</button>
       </div>
       {error && <p className="notice">{error}</p>}
@@ -112,7 +111,8 @@ export default function DutyApprovals() {
               <button
                 key={item.id}
                 className={item.id === activeId ? "active" : ""}
-                onClick={() => setActiveId(item.id)}
+                disabled={busy}
+                onClick={() => { setActiveId(item.id); setMessage(""); }}
               >
                 <strong>{item.relative}</strong>
                 <span>{item.accountName} · {Object.keys(item.changes).length} 项 · {time(item.createdAt)}</span>
@@ -122,8 +122,7 @@ export default function DutyApprovals() {
           {active && (
             <div>
               <p className="hint">
-                提交人 {active.accountName}，基于共享版本 r{active.targetRevision}（当前 r{active.revision}）。
-                {active.revision !== active.targetRevision && " 期间已有他人改动，通过后将以本次提交覆盖同名字段。"}
+                提交人 {active.accountName || "未登录客户端"}，基于共享版本 r{active.targetRevision}（当前 r{active.revision}）。
               </p>
               <div className="table-wrap">
                 <table>
@@ -170,11 +169,11 @@ export default function DutyApprovals() {
               </div>
               <div className="actions">
                 <button className="primary" disabled={busy || checked.size === 0}
-                  onClick={() => void decide([...checked])}>
+                  onClick={() => void decide(keys.filter(key => checked.has(key)), [])}>
                   通过所选（{checked.size}）
                 </button>
                 <button className="danger" disabled={busy}
-                  onClick={() => void decide([])}>
+                  onClick={() => void decide([], keys)}>
                   全部驳回
                 </button>
               </div>

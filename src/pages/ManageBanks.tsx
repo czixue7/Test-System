@@ -67,7 +67,7 @@ const ManageBanks: React.FC = () => {
     setLoadingRemote(true);
     try {
       const [index] = await Promise.all([
-        fetchBankIndex(),
+        fetchBankIndex(showError),
         loadBanks()
       ]);
       if (index) {
@@ -85,8 +85,6 @@ const ManageBanks: React.FC = () => {
         } else {
           showSuccess('刷新完成，所有题库均为最新');
         }
-      } else {
-        showError('无法获取远程题库信息');
       }
     } catch (error) {
       console.error('Failed to fetch remote banks:', error);

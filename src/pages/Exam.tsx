@@ -1,7 +1,7 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useMemo, useState, useEffect, useRef } from 'react';
 import { useBackNavigation } from '../hooks/useBackNavigation';
 import QuestionStem from '../components/QuestionStem';
-import QuestionWorkspace from '../components/QuestionWorkspace';
+import QuestionWorkspace, { type QuestionTone } from '../components/QuestionWorkspace';
 import QuestionFields from '../components/QuestionFields';
 import GradingResultCard from '../components/GradingResultCard';
 import ImageViewer from '../components/ImageViewer';
@@ -11,6 +11,7 @@ import { useExamStore, SavedProgress } from '../store/examStore';
 import { useRecordStore } from '../store/recordStore';
 import { useSettingsStore } from '../store/settingsStore';
 
+import { collectWrongQuestions, mergeWrongQuestions } from '../utils/wrongQuestions';
 import { Question } from '../types';
 import ConfirmModal from '../components/ConfirmModal';
 import ExitConfirmModal from '../components/ExitConfirmModal';
@@ -88,6 +89,12 @@ const Exam: React.FC = () => {
   const [isInitialized, setIsInitialized] = useState(false);
   // 开启「避免重复做题」后，题库里已没有未做过的题
   const [isBankExhausted, setIsBankExhausted] = useState(false);
+  const { questions, answers } = examState ?? {};
+  const questionNumbers = useMemo(() => questions?.map<{ id: string; tone: QuestionTone }>(question => ({
+    id: question.id,
+    tone: isEmptyAnswer(answers?.get(question.id)) ? 'idle' : 'answered',
+  })) ?? [], [questions, answers]);
+
   const [examStartTime, setExamStartTime] = useState<number>(0);
   const [elapsedTime, setElapsedTime] = useState(0);
   const [showExitConfirm, setShowExitConfirm] = useState(false);
@@ -294,15 +301,7 @@ const Exam: React.FC = () => {
       // 也绝不能让异常冒泡出去 —— 否则 addRecord 与 navigate 都不会执行，
       // 用户交卷后看不到成绩、也没有任何提示，整场考试永远提交不了。
       try {
-        const wrongQuestionsInExam: Question[] = [];
-        userAnswers.forEach((answer) => {
-          if (!isEmptyAnswer(answer.answer) && answer.isCorrect !== 2) {
-            const question = questions.find(q => q.id === answer.questionId);
-            if (question) {
-              wrongQuestionsInExam.push(question);
-            }
-          }
-        });
+        const wrongQuestionsInExam = collectWrongQuestions(questions, userAnswers);
 
         if (wrongQuestionsInExam.length > 0) {
           // 只解析一次，且解析失败时安全降级为空对象
@@ -323,12 +322,7 @@ const Exam: React.FC = () => {
             ? (storedData.wrongQuestions as Question[])
             : [];
 
-          const mergedWrong = [...existingWrong];
-          wrongQuestionsInExam.forEach(q => {
-            if (!mergedWrong.find(existing => existing.id === q.id)) {
-              mergedWrong.push(q);
-            }
-          });
+          const mergedWrong = mergeWrongQuestions(existingWrong, wrongQuestionsInExam);
 
           try {
             localStorage.setItem('practice-data-global', JSON.stringify({
@@ -458,10 +452,7 @@ const Exam: React.FC = () => {
         headerAction={<button type="button" onClick={handleFinishExam} disabled={isGrading}
           className="rounded-lg bg-green-500 px-3 py-1.5 text-sm font-medium text-white hover:bg-green-600 disabled:opacity-60">交卷</button>}
         index={examState.currentIndex}
-        questions={examState.questions.map(question => ({
-          id: question.id,
-          tone: isEmptyAnswer(examState.answers.get(question.id)) ? 'idle' : 'answered',
-        }))}
+        questions={questionNumbers}
         onSelect={goToQuestion}
         contentRef={swipeRef}
       >
