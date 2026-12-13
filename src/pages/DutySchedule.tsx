@@ -132,7 +132,7 @@ const DutySchedule: React.FC = () => {
   const { duties, loadDuties, importDuty, importDutyWithSha, updateDuty, applyRemoteDuty, deleteDuty, resolveSharedDutyConflict } = useDutyScheduleStore();
   const isLoaded = useDutyScheduleStore((s) => s.isLoaded);
   // 修改审批入口只给登录的管理员看，未登录或普通成员保持默认的四个 tab。
-  const isAdmin = useDataSourceStore((s) => s.account?.role === 'admin');
+  const adminBase = useDataSourceStore(s => s.account?.role === 'admin' && s.account.token ? s.account.base ?? s.url : undefined);
 
   // 直接以 localStorage 记忆的当前值班表 id 初始化（而非挂载后再异步 set），
   // 这样首帧就能命中数据，避免每次切回值班表 tab 先渲染一帧「空态」再跳变到完整布局的闪动
@@ -846,7 +846,7 @@ const DutySchedule: React.FC = () => {
             )}
           </button>
           <div className="flex items-center gap-1">
-            {isAdmin && (
+            {adminBase && adminBase === rulesReference?.base && rulesService && (
               <button onClick={() => navigate('/duty-rules')} title="值班规则" aria-label="值班规则" className="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 dark:text-gray-300">
                 <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4" /></svg>
               </button>

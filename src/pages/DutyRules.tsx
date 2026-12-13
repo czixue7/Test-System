@@ -1,3 +1,4 @@
+import { cachedDraft, draftEvent, draftTarget, fetchDraft, storeDraft, syncDraft, type RuleDraft } from '../utils/dutyRuleSync';
 import { ZoneLists, TagLibrary, ShiftTags } from "../components/DutyZoneControls";
 import DutyPatrolPreview from '../components/DutyPatrolPreview';
 import { inferDutyRules, recognitionSummary } from '../utils/dutyRuleInference';
@@ -25,19 +26,19 @@ const smallButton = 'rounded-lg px-2 py-1 text-xs font-medium';
 const DutyRulesPage: React.FC = () => {
   const handleGoBack = useBackNavigation('/duty');
   const safeArea = useSafeArea();
-  const { sources, account } = useDataSourceStore();
+  const { url, account } = useDataSourceStore();
   const duties = useDutyScheduleStore(state => state.duties);
   const isAdmin = account?.role === 'admin';
 
   // 只列出发布到电脑服务的排班表：规则必须和排班表放在一起，本地排班表没有侧车位置。
-  const published = useMemo(() => duties.filter(duty => sharedDutyReference(duty.sourceFilename)), [duties]);
+  const published = useMemo(() => duties.filter(duty => sharedDutyReference(duty.sourceFilename)?.base === (account?.base ?? url)), [duties, account?.base, url]);
   const [activeId, setActiveId] = useState(() => localStorage.getItem('current-duty-id') ?? '');
   const duty = published.find(item => item.id === activeId) ?? published[0];
   const previewDuty = useMemo(() => duty && dutyWithSharedAnnotations(duty), [duty]);
-  const reference = sharedDutyReference(duty?.sourceFilename);
-  // 规则必须写到这张排班表所属的服务，否则多来源时会读写到另一个服务的同名路径。
-  const service = sources.find(s => s.enabled && s.kind === 'service' && s.url === reference?.base);
-
+  const target = draftTarget(duty?.sourceFilename);
+  const [pending, setPending] = useState(false);
+  const [conflict, setConflict] = useState(false);
+  const generation = React.useRef(0);
   const [rules, setRules] = useState<DutyRules>();
   const [publishedRevision, setPublished] = useState(0);
   const [revision, setRevision] = useState(0);
@@ -66,69 +67,115 @@ const DutyRulesPage: React.FC = () => {
     setError('');
   };
 
-  const load = useCallback(async () => {
-    if (!isAdmin || !service || !reference) { setRules(undefined); setMessage(''); return; }
+  const updateStatus = (draft?: RuleDraft) => {
+    setRevision(draft?.revision ?? 0);
+    setPublished(draft?.publishedRevision ?? 0);
+    setPending(!!draft?.pending);
+    setConflict(!!draft?.conflict);
+  };
+
+  const load = useCallback(async (replace = false) => {
+    const id = ++generation.current;
+    setError('');
+    setMessage('');
+    if (!replace) { setRules(undefined); updateStatus(); setDirty(false); }
+    if (!target) { setBusy(false); return; }
+    setBusy(true);
+    const restore = (draft?: RuleDraft) => {
+      updateStatus(draft);
+      setDirty(false);
+      if (!draft || (!draft.revision && !Object.keys(draft.rules ?? {}).length)) recognize();
+      else setRules(syncPatrolReferences(normalizeDutyRules(draft.rules)));
+    };
+    try {
+      const local = cachedDraft(target.key);
+      if (local?.pending && !replace) {
+        restore(local);
+        void syncDraft(target).catch(() => {});
+        return;
+      }
+      if (!navigator.onLine) throw new Error('当前离线');
+      const remote = await fetchDraft(target);
+      if (id !== generation.current) return;
+      restore(remote);
+      try { storeDraft(target.key, remote); }
+      catch { setError('本机空间不足，无法缓存规则'); }
+    } catch (e) {
+      if (id !== generation.current) return;
+      if (!replace) restore(cachedDraft(target.key));
+      setError(String(e) + '。可在本地编辑并保存，连接后自动同步草稿。');
+    } finally {
+      if (id === generation.current) setBusy(false);
+    }
+  }, [target?.key, target?.options.token, account?.token, duty?.id]);
+
+  useEffect(() => {
+    const refresh = (event: Event) => {
+      const { key, error } = (event as CustomEvent).detail;
+      if (!target || target.key !== key) return;
+      const draft = cachedDraft(key);
+      if (!draft) return;
+      updateStatus(draft);
+      setError(error ?? '');
+      setMessage(draft.pending ? '' : '草稿已同步，尚未发布');
+    };
+    window.addEventListener(draftEvent, refresh);
+    void load();
+    return () => {
+      generation.current++;
+      window.removeEventListener(draftEvent, refresh);
+    };
+  }, [load]);
+
+  const resolveConflict = async () => {
+    if (!target || !rules || busy || validateDraft(rules)) return;
+    const id = generation.current;
     setBusy(true);
     try {
-      const { status, data } = await sourceRequest<{ publishedRevision: number; revision: number; rules: Partial<DutyRules>; error?: string }>(
-        `api/v1/duty-rule-drafts/${reference.resource}`,
-        { base: service.url, token: service.token, account: account?.token },
-      );
-      if (status !== 200 || typeof data?.revision !== 'number') throw new Error(data?.error ?? '读取规则失败，请检查服务版本和登录状态');
-      setRevision(data.revision);
-      setPublished(data.publishedRevision);
-      if (!data.revision && !Object.keys(data.rules ?? {}).length) {
-        recognize();
-      } else {
-        setRules(syncPatrolReferences(normalizeDutyRules(data.rules)));
-        setMessage('');
-        setDirty(false);
-      }
-      setError('');
+      const remote = await fetchDraft(target);
+      if (id !== generation.current || !window.confirm('用本地内容替换服务器草稿 r' + remote.revision + '？不会自动发布。')) return;
+      const draft = { rules, revision: remote.revision, publishedRevision: remote.publishedRevision, pending: true };
+      storeDraft(target.key, draft);
+      updateStatus(draft);
+      setDirty(false);
+      void syncDraft(target).catch(() => {});
     } catch (e) {
-      setRules(undefined);
-      setError(e instanceof Error ? e.message : String(e));
+      if (id === generation.current) setError(String(e));
     } finally {
-      setBusy(false);
+      if (id === generation.current) setBusy(false);
     }
-  }, [service?.url, service?.token, account?.token, isAdmin, reference?.resource, duty?.id]);
-
-  useEffect(() => { void load(); }, [load]);
+  };
 
   const save = async (publish = false) => {
-    if (publish && (dirty || !revision || !window.confirm("发布已保存的草稿？客户端将获取新的巡检分配规则。"))) return;
-    if (!service || !reference || !rules || busy) return;
-    // 服务端只会回一句“标签、区域或循环顺序无效”，这里先按同样规则自查，指出具体是哪一项。
+    if (!target || !rules || busy) return;
     const invalid = validateDraft(rules);
     if (invalid) { setError(invalid); return; }
-    setBusy(true);
+    if (publish && (dirty || pending || !revision || !window.confirm('发布已保存的草稿？客户端将获取新的巡检分配规则。'))) return;
+    const id = generation.current;
     setError('');
     setMessage('');
     try {
-      const { status, data } = await sourceRequest<{ revision?: number; error?: string }>(
-        `api/v1/duty-rule-drafts/${reference.resource}`,
-        {
-          base: service.url, token: service.token, account: account?.token, method: publish ? 'POST' : 'PUT',
-          data: { expectedRevision: revision, rules: publish ? undefined : rules },
-        },
-      );
-      // 409 是版本冲突：本次没有写入，必须保留 dirty 并提示重新载入，否则本地版本号会错位而永久冲突。
-      if (status === 409) {
-        setError(data?.error ?? '规则已被其他管理员修改，请重新载入后再保存');
+      if (!publish) {
+        const draft = { rules, revision, publishedRevision, pending: true, conflict };
+        storeDraft(target.key, draft);
+        updateStatus(draft);
+        setDirty(false);
+        void syncDraft(target).catch(() => {});
         return;
       }
-      if (typeof data?.revision !== 'number') {
-        setError('电脑服务没有返回规则版本，请重新载入确认是否已保存');
-        return;
-      }
-      setRevision(data.revision);
-      setDirty(false);
-      if (publish) setPublished(data.revision);
-      setMessage(publish ? `已发布 r${data.revision}` : `草稿 r${data.revision} 已保存，尚未发布`);
+      setBusy(true);
+      const { status, data } = await sourceRequest<{revision: number}>(target.path, {
+        ...target.options, method: 'POST', data: { expectedRevision: revision },
+      });
+      if (id !== generation.current) return;
+      if (status !== 200 || data?.revision !== revision) throw new Error('草稿版本已变化，请重新载入确认后发布');
+      setPublished(revision);
+      setMessage('已发布 r' + revision);
+      storeDraft(target.key, { rules, revision, publishedRevision: revision });
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      if (id === generation.current) setError(String(e));
     } finally {
-      setBusy(false);
+      if (id === generation.current) setBusy(false);
     }
   };
 
@@ -176,11 +223,11 @@ const DutyRulesPage: React.FC = () => {
             <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" /></svg>
           </button>
           <h1 className="text-base font-semibold text-gray-800 dark:text-white">值班规则</h1>
-          <button onClick={() => void save()} disabled={!isAdmin || !service || busy || !dirty || !rules}
+          <button onClick={() => void save()} disabled={!isAdmin || !target || busy || !dirty || !rules}
             className="rounded-lg px-3 py-1 text-sm font-medium text-teal-700 dark:text-teal-300 disabled:opacity-40">
             保存草稿
           </button>
-          <button disabled={!isAdmin || !service || busy || dirty || !rules || !revision || revision === publishedRevision}
+          <button disabled={!isAdmin || !target || busy || dirty || pending || !rules || !revision || revision === publishedRevision}
             className="text-sm text-teal-600 disabled:opacity-40" onClick={() => void save(true)}>发布</button>
         </div>
       </header>
@@ -197,7 +244,12 @@ const DutyRulesPage: React.FC = () => {
 
         ) : (
           <>
-            {!service && <p role="alert">请启用这张表对应的电脑服务，或选择另一张排班表。</p>}
+            {!target && <p role="alert">请启用这张表对应的电脑服务，或选择另一张排班表。</p>}
+            {pending && <p role="status" className="text-xs text-amber-600 dark:text-amber-300">
+              {conflict ? '服务器草稿已变化，本地修改已保留。重新载入会放弃本地修改。' : '已保存到本机，连接后自动同步草稿。'}
+              {conflict && <button disabled={busy || dirty} className="ml-2 underline disabled:opacity-40" onClick={() => void resolveConflict()}>使用本地草稿</button>}
+              {!conflict && target && <button className="ml-2 underline" onClick={() => void syncDraft(target).catch(() => {})}>立即同步</button>}
+            </p>}
             {error && <div role="alert" className="rounded-xl bg-red-50 px-3 py-2 text-xs text-red-600 dark:bg-red-950/40 dark:text-red-300">{error}</div>}
             {message && <div className="rounded-xl bg-teal-50 px-3 py-2 text-xs text-teal-700 dark:bg-teal-950/40 dark:text-teal-300">{message}</div>}
             <div className="flex flex-wrap items-center gap-2 rounded-xl bg-white p-2 dark:bg-gray-800">
@@ -212,12 +264,12 @@ const DutyRulesPage: React.FC = () => {
                 {published.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
               </select>
               <button type="button" className="text-xs text-teal-700 dark:text-teal-300" disabled={busy}
-                onClick={() => { if (!dirty || window.confirm('放弃当前草稿并重新载入？')) void load(); }}>重新载入</button>
+                onClick={() => { if ((!dirty && !pending) || window.confirm('放弃未保存及待同步的本地修改，重新载入服务器草稿？')) void load(true); }}>重新载入</button>
               <button type="button" className="text-xs text-teal-700 dark:text-teal-300" disabled={busy || !rules}
                 onClick={() => {
                   if (window.confirm('从本机已下载的排班表重新识别？将替换当前草稿，保存前不会覆盖已存规则。')) recognize();
                 }}>从底表识别</button>
-              <span className="text-xs text-gray-500 dark:text-gray-400">{dirty ? '未保存' : (revision === publishedRevision ? '已发布' : '草稿') + ' r' + revision}</span>
+              <span className="text-xs text-gray-500 dark:text-gray-400">{dirty ? '未保存' : pending ? '待同步' : (revision === publishedRevision ? '已发布' : '草稿') + ' r' + revision}</span>
             </div>
 
             {rules && !busy && (

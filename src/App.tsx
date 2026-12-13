@@ -1,6 +1,8 @@
+import { startRuleSync } from './utils/dutyRuleSync';
+import { useDataSourceStore } from './store/dataSourceStore';
 import OverlayScrollbars from './components/OverlayScrollbars';
 import React, { Suspense, lazy, useEffect, useState } from 'react';
-import { BrowserRouter, Routes, Route } from 'react-router-dom';
+import { BrowserRouter, Navigate, Routes, Route } from 'react-router-dom';
 import { useQuestionBankStore } from './store/questionBankStore';
 import { useRecordStore } from './store/recordStore';
 import { useDutyScheduleStore } from './store/dutyScheduleStore';
@@ -60,6 +62,7 @@ const App: React.FC = () => {
   const [autoUpdateOpen, setAutoUpdateOpen] = useState(false);
   const checkForUpdate = useUpdaterStore(state => state.checkForUpdate);
   const updateInfo = useUpdaterStore(state => state.updateInfo);
+  const admin = useDataSourceStore(state => state.account?.role === 'admin' && !!state.account.token);
   const promptedRef = React.useRef('');
 
   useEffect(() => {
@@ -112,10 +115,12 @@ const App: React.FC = () => {
     }, 1200);
     const stopLiveSync = startDutyLiveSync();
     const stopSharedSync = startSharedDutySync();
+    const stopRules = startRuleSync();
     return () => {
       clearTimeout(timer);
       stopLiveSync();
       stopSharedSync();
+      stopRules();
     };
   }, [dutiesLoaded]);
 
@@ -170,7 +175,7 @@ const App: React.FC = () => {
             <Route path="/manage-banks" element={<ManageBanks />} />
             <Route path="/duty" element={<DutySchedule />} />
             <Route path="/duty-approvals" element={<DutyApprovals />} />
-            <Route path="/duty-rules" element={<DutyRules />} />
+            <Route path="/duty-rules" element={admin ? <DutyRules /> : <Navigate replace to="/duty" />} />
             <Route path="/placeholder" element={<KnowledgeBase />} />
             <Route path="/knowledge-item/:id" element={<KnowledgeItemView />} />
             <Route path="/pre-drill" element={<PreDrill />} />

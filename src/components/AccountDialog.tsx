@@ -62,6 +62,7 @@ export default function AccountDialog({ open, onClose }: { open: boolean; onClos
       });
       setAccount({
         token: result.token,
+        base: service?.url,
         username: result.user.username,
         role: result.user.role === "admin" ? "admin" : "member",
       });

@@ -10,6 +10,7 @@ export type { DataSourceEntry, DataSourceKind } from "../utils/sourceConfig";
 export type SyncKind = "banks" | "knowledge" | "summaries" | "chat" | "duty" | "config";
 export type SyncFlags = Record<SyncKind, boolean>;
 export type SourceAccount = {
+  base?: string;
   token: string;
   username: string;
   role: "admin" | "member";
