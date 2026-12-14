@@ -226,15 +226,9 @@ export function dutyPeople(sec: DutySection, role?: DutyRoleAssignment, dutyRule
     personMap.set(name, { name, tags: [{ label, kind, zoneId }] });
   };
   if (role?.leader) addTag(role.leader, dutyLeaderLabel(role), 'leader');
-  // 岗位表「休息」列常把已在巡检/保洁/做表的人再列一遍（表示下半夜轮休），
-  // 同一张卡片里已有实际岗位的人不再重复显示休息标签，避免满屏「休息」。
+  // 夜班的轮休与巡检、做表可以同时存在。只去重完全相同的标签。
   const configured = dutyRules?.shifts[sec.shiftType];
   const kindFor = (name: string) => configured?.find(tag => tag.name === postLabel(name))?.kind ?? dutyPostKind(name);
-  const occupied = new Set(
-    (role?.posts || [])
-      .filter(post => postLabel(post.name) && kindFor(post.name) !== 'rest')
-      .map(post => post.person.trim())
-  );
   for (const post of role?.posts || []) {
     // 先匹配当前班次的规则，未配置的岗位沿用名称识别。
     // 白班不显示休息标签，但保留名单，只显示纯姓名。
@@ -242,7 +236,6 @@ export function dutyPeople(sec: DutySection, role?: DutyRoleAssignment, dutyRule
     if (!postLabel(post.name)) { addTag(post.person, '当班', 'on'); continue; }
     const kind = kindFor(post.name);
     if (!isNight && kind === 'rest') { addTag(post.person, '当班', 'on'); continue; }
-    if (kind === 'rest' && occupied.has(post.person.trim())) continue;
     addTag(post.person, postLabel(post.name), post.zoneId ? "patrol" : kind, post.zoneId);
   }
   const sortedMembers = [...sec.members].sort((a, b) => Number((b.shift.originGroup || b.shift.group) === g) - Number((a.shift.originGroup || a.shift.group) === g));

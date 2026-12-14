@@ -1,3 +1,5 @@
+import SettingsSelect from '../components/SettingsSelect';
+import '../components/DataSourceSettings.css';
 import { cachedDraft, draftEvent, draftTarget, fetchDraft, storeDraft, syncDraft, type RuleDraft } from '../utils/dutyRuleSync';
 import { ZoneLists, TagLibrary, ShiftTags } from "../components/DutyZoneControls";
 import DutyPatrolPreview from '../components/DutyPatrolPreview';
@@ -253,23 +255,22 @@ const DutyRulesPage: React.FC = () => {
             {error && <div role="alert" className="rounded-xl bg-red-50 px-3 py-2 text-xs text-red-600 dark:bg-red-950/40 dark:text-red-300">{error}</div>}
             {message && <div className="rounded-xl bg-teal-50 px-3 py-2 text-xs text-teal-700 dark:bg-teal-950/40 dark:text-teal-300">{message}</div>}
             <div className="flex flex-wrap items-center gap-2 rounded-xl bg-white p-2 dark:bg-gray-800">
-              <label htmlFor="rules-duty" className="hidden sm:block text-xs text-gray-500 dark:text-gray-400">排班表</label>
-              <select id="rules-duty" value={duty?.id ?? ''} disabled={busy}
-                onChange={(e) => {
-                  if (dirty && !window.confirm('当前规则尚未保存，确定切换吗？')) return;
-                  setQuery(''); setPage(0); setActiveId(e.target.value);
-                  localStorage.setItem('current-duty-id', e.target.value);
-                }}
-                className={inputClass + " min-w-[130px] flex-1"}>
-                {published.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-              </select>
+              <div className="data-settings min-w-0 w-full sm:flex-1 [&_.ds-select-label]:sr-only">
+                <SettingsSelect label="排班表" value={duty?.id ?? ''} disabled={busy}
+                  options={published.map(item => ({ value: item.id, label: item.name }))}
+                  onChange={id => {
+                    if (id === duty?.id || (dirty && !window.confirm('当前规则尚未保存，确定切换吗？'))) return;
+                    setQuery(''); setPage(0); setActiveId(id);
+                    localStorage.setItem('current-duty-id', id);
+                  }} />
+              </div>
               <button type="button" className="text-xs text-teal-700 dark:text-teal-300" disabled={busy}
                 onClick={() => { if ((!dirty && !pending) || window.confirm('放弃未保存及待同步的本地修改，重新载入服务器草稿？')) void load(true); }}>重新载入</button>
               <button type="button" className="text-xs text-teal-700 dark:text-teal-300" disabled={busy || !rules}
                 onClick={() => {
                   if (window.confirm('从本机已下载的排班表重新识别？将替换当前草稿，保存前不会覆盖已存规则。')) recognize();
                 }}>从底表识别</button>
-              <span className="text-xs text-gray-500 dark:text-gray-400">{dirty ? '未保存' : pending ? '待同步' : (revision === publishedRevision ? '已发布' : '草稿') + ' r' + revision}</span>
+              <span className="ml-auto text-xs text-gray-500 dark:text-gray-400">{dirty ? '未保存' : pending ? '待同步' : (revision === publishedRevision ? '已发布' : '草稿') + ' r' + revision}</span>
             </div>
 
             {rules && !busy && (
@@ -277,16 +278,16 @@ const DutyRulesPage: React.FC = () => {
                 <div className="grid grid-cols-4 sm:grid-cols-7 gap-1" role="group" aria-label="规则分类">
                   {Object.entries(ruleViews).map(([key,label]) => <button type="button" key={key}
                     aria-pressed={view === key} onClick={() => setView(key)}
-                    className={`rounded-lg py-2 text-xs font-medium ${view === key ? 'bg-teal-700 text-white' : 'bg-white text-gray-600 dark:bg-gray-800 dark:text-gray-200'}`}>{label}</button>)}
+                    className={`rounded-lg py-2 text-xs font-medium ${key === 'preview' ? 'col-span-2 sm:col-span-1' : ''} ${view === key ? 'bg-teal-700 text-white' : 'bg-white text-gray-600 dark:bg-gray-800 dark:text-gray-200'}`}>{label}</button>)}
                 </div>
                 <div key={view} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
                 {view === 'preview' && previewDuty && <DutyPatrolPreview key={previewDuty.id} rules={rules} schedule={previewDuty} expanded />}
                 {view === 'zones' && <section className="rounded-xl bg-white p-2 shadow-sm dark:bg-gray-800">
-                  <h2 className="text-sm font-semibold text-gray-800 dark:text-gray-100">添加标签</h2>
                   <TagLibrary rules={rules} patch={patch} addZone={addZone} />
-                  <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
-                    巡检区域可以多层包含，只有最末层带权重。权重越大表示越重要，分配巡检任务时优先补足累计权重较低的人。
-                  </p>
+                  <div className="mt-1 flex flex-wrap items-center justify-between gap-1 border-t border-gray-200 pt-2 dark:border-gray-700">
+                    <h2 className="text-sm font-semibold">巡检区域</h2>
+                    <span className="text-xs text-gray-500 dark:text-gray-400">仅末级设置权重，上级自动汇总</span>
+                  </div>
                 <ZoneLists rules={rules} patch={patch} addZone={addZone}
                   updateZone={updateZone} removeZone={removeZone} />
                 </section>}

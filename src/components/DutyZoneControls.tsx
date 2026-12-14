@@ -222,7 +222,7 @@ export function ZoneLists({ rules, patch, addZone, updateZone, removeZone }: Pro
           const id = zone.id;
           const parent = !!childCount;
           return <div key={id} data-zone={id}>
-            <div className="zone-line" data-parent={parent} style={{ paddingLeft: Math.min(depth, 4) * 10 }}>
+            <div className="zone-line" data-parent={parent} style={{ paddingLeft: `calc(${Math.min(depth, 4)} * var(--zone-indent, 10px))` }}>
               <div className="zone-label">
                 {parent ? <button type="button" aria-expanded={expanded.has(id)}
                   aria-label={(expanded.has(id) ? '折叠' : '展开') + zone.name}
@@ -237,7 +237,12 @@ export function ZoneLists({ rules, patch, addZone, updateZone, removeZone }: Pro
               <button type="button" aria-expanded={editing === id} title="选择或新建上级区域"
                 onClick={() => setEditing(editing === id ? undefined : id)}>上级</button>
               <button type="button" title="加子区域" onClick={() => { toggle(id, true); addZone(id); }}>加子区</button>
-              <button type="button" className="danger" onClick={() => removeZone(id)}>删除</button>
+              <button type="button" className="danger" aria-label={'删除区域 ' + zone.name} title="删除区域" onClick={() => removeZone(id)}>
+                <span>删除</span>
+                <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7" />
+                </svg>
+              </button>
             </div>
             {editing === id && <div className="zone-edit">
               <DutyParentZone zones={rules.zones} zone={zone}

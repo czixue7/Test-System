@@ -59,11 +59,31 @@
 .zone-line[data-parent=true] .zone-label, .zone-line strong { color: var(--tag-active); font-weight: 600; overflow-wrap: anywhere; }
 .zone-edit { padding: 4px 0 7px; }
 .zone-edit :is(select, input) { max-width: calc(10em + 36px); }
-@container (max-width: 345px) {
-  .zone-line { grid-template-columns: minmax(0, 1fr) auto auto auto; }
-  .zone-label { grid-column: 1 / 4; }
-  .zone-line label, .zone-line strong { grid-column: 4; width: 78px; }
-  .zone-line > button:first-of-type { grid-column: 2; }
+.zone-line .danger svg { display: none; }
+@container (max-width: 400px) {
+  .zone-columns { --zone-indent: 6px; padding: 0; }
+  .zone-line {
+    grid-template-columns: minmax(0, 1fr) 69px 36px 46px 30px;
+    gap: 3px;
+    padding: 5px 2px;
+    border-radius: 7px;
+  }
+  .zone-scroll .zone-line > button { padding: 0; min-height: 32px; }
+  .zone-scroll .zone-line input { min-height: 32px; padding-inline: 4px; }
+  .zone-scroll .zone-line .danger { display: grid; place-items: center; border-color: transparent; }
+  .zone-line .danger svg { display: block; }
+  .zone-line .danger span { display: none; }
+  .zone-line label input { appearance: textfield; }
+  .zone-line label input::-webkit-inner-spin-button { appearance: none; }
+  .zone-line strong { text-align: center; }
+  .zone-scroll .zone-label button { width: 20px; min-height: 32px; }
+  .zone-label { gap: 1px; }
+  .zone-scroll .zone-line .zone-label input { border-color: transparent; }
+  .zone-scroll .zone-line .zone-label input:focus { border-color: var(--tag-active); }
+}
+@container (max-width: 290px) {
+  .zone-columns { --zone-indent: 3px; }
+  .zone-line { grid-template-columns: minmax(0, 1fr) 62px 32px 42px 28px; }
 }
 
 .tag-branch { min-width: 0; max-width: 100%; }

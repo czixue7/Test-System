@@ -30,6 +30,12 @@ const white = dutySections([], schedule.roles ?? [], '2026-01-01');
 assert.equal(white[0].shiftType, 'white');
 assert.equal(dutyPeople(white[0], schedule.roles?.[0], draft)[0].tags[0].kind, 'leader');
 assert.equal(dutySections([], schedule.roles ?? [], '2026-01-02')[0].shiftType, 'night');
+const night = dutySections([], schedule.roles ?? [], '2026-01-02')[0];
+const rotationRole = { ...schedule.roles![1], posts: ['一层', '做表', '休息', '休息'].map(name => ({ name, person: '甲' })) };
+const tagsFor = (section: typeof night) => dutyPeople(section, rotationRole, draft)
+  .find(person => person.name === '甲')!.tags.map(tag => tag.kind);
+assert.deepEqual(tagsFor(night), ['patrol', 'report', 'rest']);
+assert.ok(!tagsFor(white[0]).includes('rest'));
 assert.equal(dutySections([], schedule.roles ?? [], '2026-01-03').length, 0);
 assert.deepEqual(draft.roster, [{ group: 'A', members: ['甲', '乙'] }]);
 assert.equal(draft.zones.length, 3);

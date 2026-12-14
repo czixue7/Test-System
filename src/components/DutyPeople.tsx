@@ -31,7 +31,8 @@ export function DutyPersonChip({ person, rules: dutyRules, side }: {
     person.tags.filter(tag => tag.kind !== 'on'), dutyRules?.zones ?? [], zoneOf,
   ));
   const primary = tags[0] || person.tags[0];
-  const extra = Math.max(0, tags.length - 1);
+  const rest = isNight && primary.kind !== 'rest' ? tags.find(tag => tag.kind === 'rest') : undefined;
+  const extra = Math.max(0, tags.length - 1 - (rest ? 1 : 0));
   const chipClass = primary.kind === 'leader' ? 'duty-person-chip--leader'
     : primary.kind === 'patrol' ? 'duty-person-chip--post'
     : primary.kind === 'cleaning' ? 'duty-person-chip--cleaning'
@@ -51,6 +52,7 @@ export function DutyPersonChip({ person, rules: dutyRules, side }: {
     <span key={person.name} style={{ backdropFilter: 'none', WebkitBackdropFilter: 'none', ...segmentStyle }} className={`duty-person-chip ${chipClass}`}>
       <span className={primary.kind === 'rest' && isNight ? 'line-through' : ''}>{person.name}</span>
       {primary.kind !== 'on' && <span className="duty-person-role">{primary.label}</span>}
+      {rest && <span className="duty-person-role duty-person-chip--rest">{rest.label}</span>}
       {extra > 0 && <span className="duty-person-chip-extra">+{extra}</span>}
     </span>
   );
