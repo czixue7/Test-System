@@ -46,7 +46,6 @@
 
 /* 岗位人员和休息人员共用一个流式行；只在空间不足时整块换行。 */
 .duty-people { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
-/* 一个人员有多个标签时，卡片底色按 2:1:1 分段（首标签占一半），用颜色块暗示还有别的标签 */
 /* 配色由 dutyTagColors.ts 注入 --duty-tag-* 变量：优先取值班表 JSON 的 tagColors，缺省用内置默认值 */
 .duty-person-chip { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 4px; padding: 4px 6px; border: 1px solid var(--duty-tag-neutral-border); border-radius: 6px; color: var(--duty-tag-neutral); background: var(--duty-tag-neutral-bg); font-size: 12px; line-height: 18px; white-space: nowrap; max-width: 100%; }
 .duty-person-role { font-size: 11px; color: inherit; }
@@ -62,5 +61,6 @@
 .duty-people--clickable:hover { background: rgba(96, 165, 250, 0.12); box-shadow: 0 0 0 1px rgba(96, 165, 250, 0.35); }
 .duty-people--clickable:focus-visible { outline: 2px solid #60a5fa; outline-offset: 2px; }
 :is(.dark, [data-theme="dark"]) .duty-people--clickable:hover { background: rgba(96, 165, 250, 0.18); }
-.duty-person-chip-extra { margin-left: 2px; padding: 0 4px; border-radius: 4px; background: rgba(100, 116, 139, 0.16); font-size: 10px; line-height: 16px; }
-:is(.dark, [data-theme="dark"]) .duty-person-chip-extra { background: rgba(255, 255, 255, 0.16); }
+.duty-person-chip--swap { color: var(--duty-tag-swap); border-color: var(--duty-tag-swap-border); background: var(--duty-tag-swap-bg); }
+.duty-person-chip > :first-child, .duty-person-chip-extra { flex: none; white-space: nowrap; }
+.duty-person-chip-extra { font-size: 11px; font-weight: 600; }

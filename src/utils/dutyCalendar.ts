@@ -150,7 +150,7 @@ export function dutySections(dayShifts: DutyShift[], fixedOrderRoles: DutyRoleAs
     // 成员收集:
     //   on    = 本班组正常当班(shiftTypeCat 匹配 & 非休)
     //   cross = 非本班组但 shiftTypeCat 匹配 & 非休(跨班组来援)
-    //   rest  = 本班组但当日休/其它类型上班(标注灰删除线+休)
+    //   rest  = 本班组当日休息或在其他班次上班
     // 注意:只把「当班班组休的人」放进该卡片;其他班组休的人不归入(否则会出现多余"援班")
     const added = new Set<string>();
     const members: DutySection['members'] = [];

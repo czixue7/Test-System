@@ -24,36 +24,36 @@ export function DutyHeading({ group: g, isNight, shiftLabel }: { group: string; 
 export function DutyPersonChip({ person, rules: dutyRules, side }: {
   person: DutyTagPerson; rules?: DutyRules; side: 'white' | 'night';
 }) {
-  const isNight = side === 'night';
   const zoneOf = (label: string) => dutyRules?.shifts[side]
     .find(tag => tag.name === label)?.zoneId;
   const tags = sortDutyTags(aggregatePatrolTags(
     person.tags.filter(tag => tag.kind !== 'on'), dutyRules?.zones ?? [], zoneOf,
   ));
   const primary = tags[0] || person.tags[0];
-  const rest = isNight && primary.kind !== 'rest' ? tags.find(tag => tag.kind === 'rest') : undefined;
-  const extra = Math.max(0, tags.length - 1 - (rest ? 1 : 0));
   const chipClass = primary.kind === 'leader' ? 'duty-person-chip--leader'
     : primary.kind === 'patrol' ? 'duty-person-chip--post'
     : primary.kind === 'cleaning' ? 'duty-person-chip--cleaning'
     : primary.kind === 'report' ? 'duty-person-chip--report'
     : primary.kind === 'rest' ? 'duty-person-chip--rest'
-    : primary.kind === 'cross' || primary.kind === 'swap' ? 'duty-person-chip--cross'
+    : primary.kind === 'swap' ? 'duty-person-chip--swap'
+    : primary.kind === 'cross' ? 'duty-person-chip--cross'
     : '';
-  // 多标签时底色按 2:1:1 分段（首标签占一半），用颜色块暗示还有其他标签
-  const kinds = tags.map(tag => tag.kind).filter((kind, i, all) => all.indexOf(kind) === i).slice(0, 3);
-  const chipBg = (kind: string) => `var(--duty-tag-${kind}-bg, transparent)`;
-  const segmentStyle = kinds.length > 1
-    ? { background: kinds.length === 2
-        ? `linear-gradient(90deg, ${chipBg(kinds[0])} 0 66.7%, ${chipBg(kinds[1])} 66.7% 100%)`
-        : `linear-gradient(90deg, ${chipBg(kinds[0])} 0 50%, ${chipBg(kinds[1])} 50% 75%, ${chipBg(kinds[2])} 75% 100%)` }
-    : undefined;
+  // 标签已按类型排序，每个标签占等宽一份，相邻同类合成一个色段。
+  const stops: string[] = [];
+  for (let start = 0; start < tags.length;) {
+    const kind = tags[start].kind;
+    let end = start + 1;
+    while (end < tags.length && tags[end].kind === kind) end++;
+    stops.push(`var(--duty-tag-${kind}-bg) ${start * 100 / tags.length}% ${end * 100 / tags.length}%`);
+    start = end;
+  }
+  const background = stops.length > 1 ? `linear-gradient(90deg, ${stops.join(', ')})` : undefined;
   return (
-    <span key={person.name} style={{ backdropFilter: 'none', WebkitBackdropFilter: 'none', ...segmentStyle }} className={`duty-person-chip ${chipClass}`}>
-      <span className={primary.kind === 'rest' && isNight ? 'line-through' : ''}>{person.name}</span>
+    <span key={person.name} className={`duty-person-chip ${chipClass}`} style={{ background }}>
+      <span>{person.name}</span>
       {primary.kind !== 'on' && <span className="duty-person-role">{primary.label}</span>}
-      {rest && <span className="duty-person-role duty-person-chip--rest">{rest.label}</span>}
-      {extra > 0 && <span className="duty-person-chip-extra">+{extra}</span>}
+      {tags.length > 1 && <span className="duty-person-chip-extra"
+        title={tags.slice(1).map(tag => tag.label).join('、')}>+{tags.length - 1}</span>}
     </span>
   );
 }

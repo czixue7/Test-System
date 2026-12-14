@@ -1,8 +1,11 @@
+import SettingsSelect from '../../components/SettingsSelect';
+import '../../components/DataSourceSettings.css';
+import './RoleEditModal.css';
 import React, { useEffect, useState } from 'react';
 import { DutyRoleAssignment } from '../../types';
 import Modal from '../../components/Modal';
 import {
-  addRoleDraft, createRoleDrafts, finishRoleEdits, postKindRank, removeRoleLabel, removeRoleDraft, renameRoleDraft,
+  dutyPostKind, addRoleDraft, createRoleDrafts, finishRoleEdits, postKindRank, removeRoleLabel, removeRoleDraft, renameRoleDraft,
   roleGroupLabel, roleShiftCategory, roleShiftLabel, updateRoleDraftShift,
   RoleDraft, RoleNameChange, RoleShiftCategory,
 } from '../../utils/dutyRoleEdits';
@@ -136,16 +139,16 @@ const RoleEditModal: React.FC<RoleEditModalProps> = ({ open, date, roles, onSave
 
   return (
     <Modal open={open} onClose={onClose} className="w-full max-w-lg rounded-2xl shadow-2xl overflow-hidden max-h-[85vh] flex flex-col">
-      <div className="flex items-center justify-between px-5 py-3 border-b border-gray-100 dark:border-gray-700">
+      <div className="flex items-center justify-between px-4 py-2 border-b border-gray-100 dark:border-gray-700">
         <h2 className="text-lg font-semibold dark:text-white">岗位改写</h2>
+        {date && <time className="ml-3 mr-auto text-xs tabular-nums text-gray-500 dark:text-gray-400">{date}</time>}
         <button onClick={onClose} aria-label="关闭岗位改写" className="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700 dark:text-gray-400">
           <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
         </button>
       </div>
 
-      <div className="flex-1 min-h-0 overflow-y-auto p-5 space-y-4">
-        {date && <p className="text-xs text-gray-500 dark:text-gray-400">{date} 的岗位划分</p>}
-        <p className="text-xs text-gray-500 dark:text-gray-400">每人可有多个岗位。改名会同步到所有日期和班组。清空岗位保留姓名，清空姓名仅从当天岗位名单移除。</p>
+      <div className="flex-1 min-h-0 overflow-y-auto px-3 py-3 space-y-3">
+        <p className="text-xs leading-5 text-gray-600 dark:text-gray-300">岗位改名会同步到所有日期和班组。清空岗位保留姓名，清空姓名仅移除当天人员。</p>
         {error && <p role="alert" className="text-xs text-red-600 dark:text-red-400">{error}</p>}
         {list.length === 0 && (
           <p className="text-center text-sm text-gray-500 dark:text-gray-400 py-6">当天暂未导入岗位划分，可在下方新增白班或夜班</p>
@@ -154,16 +157,13 @@ const RoleEditModal: React.FC<RoleEditModalProps> = ({ open, date, roles, onSave
           const category = roleShiftCategory(r.shiftType);
           const persons = buildPersonRows(r);
           return (
-            <div key={r.uid} className="space-y-3 p-3 bg-gray-50 dark:bg-gray-700/40 rounded-xl">
-              <div className="flex items-center gap-2">
-                <select
-                  aria-label={`第${idx + 1}条岗位划分的班组`}
-                  value={r.group}
-                  onChange={(e) => setList((prev) => updateRoleDraftShift(prev, idx, { group: e.target.value }))}
-                  className="min-w-0 px-2 py-1.5 rounded-lg border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700 text-sm text-gray-700 dark:text-gray-200 focus:outline-none focus:ring-2 focus:ring-blue-400"
-                >
-                  {GROUP_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-                </select>
+            <div key={r.uid} className="role-editor rounded-xl border border-gray-200 dark:border-gray-700">
+              <div className="flex items-center gap-2 px-2 py-2 rounded-t-xl bg-gray-50 dark:bg-gray-700/40">
+                <div className="data-settings w-20 min-w-0 [&_.ds-select-label]:sr-only">
+                  <SettingsSelect label={`第${idx + 1}条岗位划分的班组`} value={r.group}
+                    options={GROUP_OPTIONS}
+                    onChange={group => setList(prev => updateRoleDraftShift(prev, idx, { group }))} />
+                </div>
                 <div className="flex rounded-lg border border-gray-200 dark:border-gray-600 overflow-hidden" role="group" aria-label={`${roleGroupLabel(r.group)}班次`}>
                   {CATEGORY_OPTIONS.map((option) => {
                     const active = category === option.value;
@@ -173,7 +173,7 @@ const RoleEditModal: React.FC<RoleEditModalProps> = ({ open, date, roles, onSave
                         type="button"
                         aria-pressed={active}
                         onClick={() => setList((prev) => updateRoleDraftShift(prev, idx, { category: option.value }))}
-                        className={`px-3 py-1.5 text-xs font-medium transition-colors ${active
+                        className={`px-2.5 py-2 text-xs whitespace-nowrap font-medium transition-colors ${active
                           ? option.value === 'night'
                             ? 'bg-purple-700 text-white'
                             : 'bg-orange-700 text-white'
@@ -195,63 +195,63 @@ const RoleEditModal: React.FC<RoleEditModalProps> = ({ open, date, roles, onSave
                 </button>
               </div>
 
-              <div className="space-y-2">
+              <div className="px-2 divide-y divide-gray-200 dark:divide-gray-700">
                 {persons.map((person) => (
-                  <div key={person.key} className="flex items-start gap-1.5">
+                  <div key={person.key} className="role-editor-row">
                     <input
                       aria-label={person.isLeader ? `${idx + 1}条值班长姓名` : `${idx + 1}条人员姓名`}
                       value={person.name}
                       onChange={(e) => updatePersonName(idx, person, e.target.value)}
                       placeholder={person.isLeader ? '值班长' : '姓名'}
-                      className="w-16 flex-shrink-0 min-w-0 px-2 py-2 rounded-lg border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700 text-sm text-gray-800 dark:text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-400"
+                      className="role-editor-name"
                     />
-                    <div className="flex-1 min-w-0 flex flex-wrap items-center gap-1 pt-1">
+                    <div className="flex min-w-0 flex-wrap items-center gap-1">
                       {person.labels.map((label) => (
                         <span
                           key={label.postIndex ?? 'leader'}
-                          className="inline-flex max-w-full items-center gap-0.5 pl-1.5 pr-0.5 py-0.5 rounded-lg border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700"
+                          className="role-editor-tag"
+                          data-kind={label.postIndex === null ? 'leader' : label.name ? dutyPostKind(label.name) : 'neutral'}
                         >
+                          <span className="role-editor-field">
+                            <span aria-hidden="true">{label.name || '空岗位'}</span>
                           <input
                             aria-label={label.postIndex === null ? `${person.name || '值班长'}的岗位标签` : `${person.name}的岗位标签`}
                             value={label.name}
                             placeholder="空岗位"
                             title={label.name}
                             onChange={(e) => setList((prev) => renameRoleDraft(prev, idx, label.postIndex, e.target.value))}
-                            style={{ width: `${Math.max(4.6, (label.name || '').length + 1)}em` }}
-                            className="min-w-0 max-w-full border-0 bg-transparent text-xs text-gray-700 dark:text-gray-100 placeholder-gray-400 focus:outline-none"
                           />
+                          </span>
                           {label.postIndex !== null && (label.name || !person.name || person.labels.length > 1) ? (
                             <button
                               onClick={() => removeLabel(idx, label.postIndex!)}
                               title="删除该标签"
                               aria-label={`删除${person.name}的标签${label.name || ''}`}
-                              className="w-5 h-5 flex-shrink-0 flex items-center justify-center rounded text-gray-500 dark:text-gray-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20"
+                              className="w-6 h-7 flex-shrink-0 flex items-center justify-center rounded opacity-80 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20"
                             >
                               <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M6 18L18 6M6 6l12 12" /></svg>
                             </button>
-                          ) : (
-                            <span className="w-5" aria-hidden="true" />
-                          )}
+                          ) : null}
                         </span>
                       ))}
-                      {person.canAdd && (
+                    </div>
+                    {person.canAdd && (
                         <button
                           onClick={() => addLabel(idx, person.name)}
                           title="给该姓名新增岗位标签"
                           aria-label={`给${person.name}新增岗位标签`}
-                          className="w-7 h-7 flex-shrink-0 flex items-center justify-center rounded-lg text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-900/20"
+                          className="w-8 h-8 bg-blue-50 dark:bg-blue-500/10 flex-shrink-0 flex items-center justify-center rounded-lg text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-900/20"
                         >
                           <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" /></svg>
                         </button>
-                      )}
-                    </div>
+                    )}
                   </div>
                 ))}
               </div>
 
               <button
                 onClick={() => addPerson(idx)}
-                className="w-full py-1.5 rounded-lg border border-dashed border-blue-300 dark:border-blue-700 text-xs text-blue-600 dark:text-blue-400 hover:bg-blue-50/50 dark:hover:bg-blue-900/20 transition-colors"
+                className="w-full py-2 rounded-b-xl border-t border-gray-200 dark:border-gray-700 text-xs text-blue-600 dark:text-blue-400 hover:bg-blue-50/50 dark:hover:bg-blue-900/20 transition-colors"
               >
                 + 添加人员
               </button>

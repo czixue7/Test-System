@@ -1,0 +1,60 @@
+.role-editor-row {
+  display: grid;
+  grid-template-columns: 4rem minmax(0, 1fr) 2rem;
+  gap: 6px;
+  align-items: start;
+  padding: 7px 0;
+}
+.role-editor-name {
+  min-width: 0;
+  height: 32px;
+  padding: 0 3px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-text-primary);
+  font-size: 14px;
+  font-weight: 600;
+}
+.role-editor-name:placeholder-shown { border-color: var(--color-input-border); }
+.role-editor-tag {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  min-height: 32px;
+  padding-left: 7px;
+  border: 1px solid;
+  border-radius: 7px;
+  font-size: 12px;
+}
+.role-editor-tag[data-kind="leader"] { color: var(--duty-tag-leader); background: var(--duty-tag-leader-bg); border-color: var(--duty-tag-leader-border); }
+.role-editor-tag[data-kind="patrol"] { color: var(--duty-tag-patrol); background: var(--duty-tag-patrol-bg); border-color: var(--duty-tag-patrol-border); }
+.role-editor-tag[data-kind="report"] { color: var(--duty-tag-report); background: var(--duty-tag-report-bg); border-color: var(--duty-tag-report-border); }
+.role-editor-tag[data-kind="cleaning"] { color: var(--duty-tag-cleaning); background: var(--duty-tag-cleaning-bg); border-color: var(--duty-tag-cleaning-border); }
+.role-editor-tag[data-kind="rest"] { color: var(--duty-tag-rest); background: var(--duty-tag-rest-bg); border-color: var(--duty-tag-rest-border); }
+.role-editor-tag[data-kind="neutral"] { border: 1px dashed var(--color-input-border); }
+.role-editor-field {
+  position: relative;
+  min-width: 0;
+  padding-right: 3px;
+  white-space: pre;
+  overflow: hidden;
+}
+.role-editor-field:only-child { padding-right: 8px; }
+.role-editor-field > span { visibility: hidden; }
+.role-editor-field input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  border: none;
+  outline: none;
+}
+.role-editor-tag:focus-within, .role-editor-name:focus {
+  outline: 2px solid #60a5fa;
+  outline-offset: 1px;
+}
