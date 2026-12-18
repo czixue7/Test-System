@@ -8,12 +8,26 @@ export const emptyDutyRules = (): DutyRules => ({
   shifts: { white: [], night: [] },
   drills: [],
   roster: [],
-  rotation: { anchorDate: '', groupOrder: [], leaders: { white: [], night: [] }, posts: { white: [], night: [] } },
+  rotation: { anchorDate: '', groupOrder: [], leaders: { white: [], night: [] }, posts: { white: [], night: [] }, patrolGroups: [] },
   updatedAt: 0,
 });
 
 export const newDutyRuleId = () =>
   `r${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+
+// 巡检分配默认按楼层顺序：柴发 → 一层 → 二层 → 三层 → 四层 → 五层 → 屋面，其余区域排在后面。
+const FLOOR_ORDER = ['柴发', '一层', '二层', '三层', '四层', '五层', '屋面'];
+const FLOOR_RANK = new Map(FLOOR_ORDER.map((name, index) => [name, index === FLOOR_ORDER.length - 1 ? 100 : index]));
+const CHINESE_FLOOR: Record<string, number> = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10 };
+
+export function floorRank(name: string): number | undefined {
+  const known = FLOOR_RANK.get(name);
+  if (known !== undefined) return known;
+  const match = /^(\d+|[一二三四五六七八九十])层$/.exec(name.trim());
+  if (!match) return undefined;
+  const value = /^\d+$/.test(match[1]) ? Number(match[1]) : CHINESE_FLOOR[match[1]];
+  return value > 0 && value < 100 ? value : undefined;
+}
 
 /** 在当前节点和原上级之间插入一层，保留原节点的 ID、权重和子树。 */
 export function insertParentZone(zones: DutyRuleZone[], childId: string, parent: DutyRuleZone) {
@@ -45,6 +59,7 @@ export function normalizeDutyRules(rules?: Partial<DutyRules> | null): DutyRules
       groupOrder: [...(rotation.groupOrder ?? [])],
       leaders: { white: [...(rotation.leaders?.white ?? [])], night: [...(rotation.leaders?.night ?? [])] },
       posts: { white: [...(rotation.posts?.white ?? [])], night: [...(rotation.posts?.night ?? [])] },
+      patrolGroups: [...(rotation.patrolGroups ?? [])],
     },
     updatedAt: rules.updatedAt ?? 0,
   };
@@ -210,11 +225,12 @@ export function validateDraft(rules: DutyRules): string | undefined {
   }
   for (const list of [
     rules.rotation.groupOrder, rules.rotation.leaders.white, rules.rotation.leaders.night,
-    rules.rotation.posts.white, rules.rotation.posts.night,
+    rules.rotation.posts.white, rules.rotation.posts.night, rules.rotation.patrolGroups ?? [],
   ]) {
     if (list.length > 256) return '循环顺序里的项目过多，请精简后再保存';
     if (list.some(item => item.length > 256)) return '循环顺序里有一项超过 256 字';
   }
+  if ((rules.rotation.patrolGroups ?? []).some(item => !item.trim())) return '巡检分配班组有空项，请检查连续或末尾的分隔符';
   return undefined;
 }
 

@@ -39,8 +39,8 @@ export function rebaseDutyAfterRollback(shared: SharedDutyState, snapshot: Share
   });
 }
 
-const drillKey = (item: DutyDrill) => `drill/${item.date}/${item.group}`;
-const roleKey = (item: DutyRoleAssignment) =>
+export const drillKey = (item: DutyDrill) => `drill/${item.date}/${item.group}`;
+export const roleKey = (item: DutyRoleAssignment) =>
   `role/${item.date}/${item.group}/${item.shiftType === 'night' ? 'night' : 'white'}`;
 
 function groupItems<T>(items: T[], identity: (item: T) => string) {
@@ -54,7 +54,7 @@ function groupItems<T>(items: T[], identity: (item: T) => string) {
   return groups;
 }
 
-const shiftKey = (shift: DutyShift) => `shift/${shift.date}`;
+export const shiftKey = (shift: DutyShift) => `shift/${shift.date}`;
 
 export function applyRoleOperation(
   current: DutyAnnotation, before: DutyAnnotation, after: DutyAnnotation,
@@ -164,7 +164,7 @@ export function splitBatches(batch: SharedDutyBatch, size: number): SharedDutyBa
   return batches;
 }
 
-function editedRows(current: DutySchedule, updates: Partial<DutySchedule>) {
+export function editedRows(current: DutySchedule, updates: Partial<DutySchedule>) {
   const changes = new Map<string, { before: DutyAnnotation; value: DutyAnnotation }>();
   if ('drills' in updates) differences(
     groupItems(current.drills ?? [], drillKey), groupItems(updates.drills ?? [], drillKey), changes,

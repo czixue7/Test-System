@@ -68,8 +68,9 @@ export default function SettingsSelect({
       const viewport = window.visualViewport;
       const top = viewport?.offsetTop ?? 0;
       const bottom = top + (viewport?.height ?? window.innerHeight);
-      const right =
-        (viewport?.offsetLeft ?? 0) + (viewport?.width ?? window.innerWidth);
+      const left = viewport?.offsetLeft ?? 0;
+      const viewportWidth = viewport?.width ?? window.innerWidth;
+      const right = left + viewportWidth;
       const wanted = Math.min(240, options.length * 52 + 12);
       const above =
         bottom - rect.bottom - 12 < wanted &&
@@ -78,9 +79,10 @@ export default function SettingsSelect({
         240,
         Math.max(52, above ? rect.top - top - 12 : bottom - rect.bottom - 12),
       );
-      const width = Math.min(rect.width, right - 24);
+      // 窄触发器也要为选项文字、内边距和选中勾留出空间。
+      const width = Math.min(Math.max(144, rect.width), viewportWidth - 24);
       setPosition({
-        left: Math.max(12, Math.min(rect.left, right - width - 12)),
+        left: Math.max(left + 12, Math.min(rect.left, right - width - 12)),
         top: above ? rect.top - 6 : rect.bottom + 6,
         width,
         maxHeight,

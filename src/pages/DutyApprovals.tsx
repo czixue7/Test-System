@@ -6,7 +6,9 @@ import { useDataSourceStore } from '../store/dataSourceStore';
 import { sourceRequest } from '../utils/dataSourceRequest';
 import { loadDutyApprovalOriginal } from '../utils/dutyApprovalOriginal';
 import { annotationLines, approvalDifferences, hasApprovalEffect } from '../utils/dutyApprovalComparison';
-import { applyRoleOperation } from '../utils/sharedDutyAnnotations';
+import { applyRoleOperation, sharedDutyReference } from '../utils/sharedDutyAnnotations';
+import { useDutyScheduleStore } from '../store/dutyScheduleStore';
+import { recordDutyLogs, useDutyLogStore } from '../store/dutyLogStore';
 import type { DutyAnnotation } from '../types';
 
 /** 服务台返回的待审修改：changes 为提交值，current 为共享版本当前值。 */
@@ -323,7 +325,29 @@ const DutyApprovals: React.FC = () => {
           conflictDetail = data?.error || '原内容已变化，请刷新后核对';
           continue;
         }
-        processed += approve ? data.applied.length : data.rejected.length;
+        const handledKeys = approve ? data.applied : data.rejected;
+        processed += handledKeys.length;
+        if (!handledKeys.length) continue;
+        const duty = useDutyScheduleStore.getState().duties.find(entry => {
+          const target = sharedDutyReference(entry.sourceFilename);
+          if (!target) return false;
+          const [resourceId, ...segments] = target.resource.split('/');
+          return resourceId === item.resourceId && segments.map(decodeURIComponent).join('/') === item.relative;
+        });
+        const submitter = item.account ? (item.accountName || '已登录用户')
+          : item.anonymousSubmitter ? `未登录客户端 · ${item.anonymousSubmitter.slice(-6)}` : '未登录提交';
+        useDutyLogStore.getState().applyDecision(item.id, data.applied, data.rejected, Math.floor(Date.now() / 1000));
+        recordDutyLogs({
+          dutyId: duty?.id ?? item.resourceId,
+          dutyName: duty?.name ?? item.relative,
+          action: approve ? 'approve' : 'reject',
+          actionLabel: approve ? '审批通过' : '审批驳回',
+          detail: `${approve ? '通过' : '驳回'} ${submitter} 的 ${handledKeys.length} 项修改`,
+          changes: handledKeys.map(key => ({ key, before: item.before?.[key], after: item.changes[key] })),
+          status: approve ? 'approved' : 'rejected',
+          shared: true,
+          approvalId: item.id,
+        });
       }
     } catch (e) {
       failure = e instanceof Error ? e.message : String(e);

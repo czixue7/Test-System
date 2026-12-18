@@ -151,6 +151,7 @@ async fn desk_request(
         || path == "api/v1/duty-approvals" || path.starts_with("api/v1/duty-approvals/")
         || path.starts_with("api/v1/duty-rules/")
         || path.starts_with("api/v1/duty-rule-drafts/")
+        || path.starts_with("api/v1/duty-rule-versions/")
         || (method == "GET" && path.starts_with("api/v1/desk-duty-source/"))
         || path == "api/v1/catalog")
         || path.contains("..") {

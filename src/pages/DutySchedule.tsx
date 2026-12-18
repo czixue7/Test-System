@@ -22,16 +22,29 @@ import { downloadPublishedDuty } from '../utils/publishedDuty';
 import { mergePublishedDuty, sameDutyContent } from '../utils/dutyAutoUpdate';
 import { assertSourceAvailable, sourceRequest } from '../utils/dataSourceRequest';
 import { DutyHeading, DutyPersonChip } from '../components/DutyPeople';
-import { publishedPatrolRole } from '../utils/dutyRuleInference';
-import { normalizeDutyRules } from '../utils/dutyRules';
+import { balancePatrol, publishedPatrolRole, whitePatrolRoles, whitePatrolRows } from '../utils/dutyRuleInference';
+import { aggregatePatrolTags, normalizeDutyRules } from '../utils/dutyRules';
+import { sortDutyTags } from '../utils/dutyTags';
 import { parseDutyExcelFile, parseJsonDutyText, isRestShiftText, DutyParseResult } from '../utils/dutyParsers';
 import { generateDutyForecast } from '../utils/dutyForecast';
 import { countPendingDutyApprovals } from '../utils/dutyApprovalComparison';
-import { dutyWithSharedAnnotations, preserveSharedAnnotations, sharedDutyReference } from '../utils/sharedDutyAnnotations';
+import { dutyWithSharedAnnotations, editedRows, preserveSharedAnnotations, sharedDutyReference } from '../utils/sharedDutyAnnotations';
+import { recordDutyLogs } from '../store/dutyLogStore';
+import type { DutyLogAction } from '../types';
 import { DUTY_PARSER_VERSION } from '../utils/dutyParsers/types';
 import { applyDutyTagColors } from '../utils/dutyTagColors';
 
 const STORAGE_KEY_CURRENT_DUTY = 'current-duty-id';
+
+function aggregateModalPersons(persons: DutyTagPerson[], rules: DutyRules | undefined, side: 'white' | 'night'): DutyTagPerson[] {
+  const zoneOf = (label: string) => rules?.shifts[side].find(tag => tag.name === label)?.zoneId;
+  return persons.map(person => ({
+    name: person.name,
+    tags: sortDutyTags(aggregatePatrolTags(
+      person.tags.filter(tag => tag.kind !== 'on'), rules?.zones ?? [], zoneOf,
+    )),
+  }));
+}
 
 const SHIFT_LABEL: Record<DutyShiftType, string> = {
   morning: '早班', noon: '中班', night: '晚班', allday: '全天'
@@ -133,6 +146,7 @@ const DutySchedule: React.FC = () => {
   const isLoaded = useDutyScheduleStore((s) => s.isLoaded);
   // 修改审批入口只给登录的管理员看，未登录或普通成员保持默认的四个 tab。
   const adminBase = useDataSourceStore(s => s.account?.role === 'admin' && s.account.token ? s.account.base ?? s.url : undefined);
+  const isAdmin = useDataSourceStore(s => s.account?.role === 'admin' && !!s.account.token);
 
   // 直接以 localStorage 记忆的当前值班表 id 初始化（而非挂载后再异步 set），
   // 这样首帧就能命中数据，避免每次切回值班表 tab 先渲染一帧「空态」再跳变到完整布局的闪动
@@ -145,8 +159,14 @@ const DutySchedule: React.FC = () => {
   const [viewMonth, setViewMonth] = useState(() => now.getMonth());
   const [selectedDate, setSelectedDate] = useState<string | null>(() => formatDate(now));
   const [calendarExpanded, setCalendarExpanded] = useState(false);
+  // 收起动画期间继续渲染整月格子，动画结束后再切回单周，避免日历瞬间消失。
+  const [calendarCollapsing, setCalendarCollapsing] = useState(false);
   const calendarGridRef = useRef<HTMLDivElement>(null);
   const calendarStartHeight = useRef<number>();
+  const lastExpandedRef = useRef(calendarExpanded);
+  const calendarAnimationRef = useRef<Animation | null>(null);
+  // 收起动画结束后再把视图月份对齐到选中日期，避免动画中途切换日期/月份造成闪屏。
+  const pendingViewSyncRef = useRef(false);
 
   const [showAddModal, setShowAddModal] = useState(false);
 
@@ -226,24 +246,28 @@ const DutySchedule: React.FC = () => {
   const handleSaveDrills = (date: string | null, rows: DutyDrill[]) => {
     if (!currentDuty || !date) return;
     const basis = editBasis ?? currentDuty;
-    updateDuty(currentDuty.id, {
+    const updates = {
       drills: [...(basis.drills || []).filter((d) => d.date !== date), ...rows.map((r) => ({ ...r, date }))]
-    }, basis);
+    };
+    updateDuty(currentDuty.id, updates, basis);
+    logEdit('drills', '内容改写', `${date} 演练条目`, basis, updates);
     setDrillEditOpen(false);
     setLongPressDate(null);
-    showSuccess(sharedReference ? '演练修改已保存，正在同步' : '演练内容已更新');
+    showSuccess(approvalRequired ? '演练修改已提交管理员审核，等待批准' : sharedReference ? '演练修改已保存，正在同步' : '演练内容已更新');
   };
 
   // 岗位改写：替换 longPressDate 当天的岗位划分
   const handleSaveRoles = (date: string | null, roles: DutyRoleAssignment[], renames: RoleNameChange[]) => {
     if (!currentDuty || !date) return;
     const basis = editBasis ?? currentDuty;
-    updateDuty(currentDuty.id, {
+    const updates = {
       roles: applyDutyRoleEdits(basis.roles || [], date, roles, renames)
-    }, basis);
+    };
+    updateDuty(currentDuty.id, updates, basis);
+    logEdit('roles', '岗位改写', `${date} 岗位划分`, basis, updates);
     setRoleEditOpen(false);
     setLongPressDate(null);
-    showSuccess(sharedReference ? '岗位修改已保存，正在同步' : '岗位划分已更新');
+    showSuccess(approvalRequired ? '岗位修改已提交管理员审核，等待批准' : sharedReference ? '岗位修改已保存，正在同步' : '岗位划分已更新');
   };
 
   // 标签拖动：把某人当天的岗位标签移给同班组另一人，原持有人若当天没有岗位则显示为「当班」。
@@ -251,6 +275,7 @@ const DutySchedule: React.FC = () => {
   const applyRolePatch = (
     date: string, group: string, category: 'white' | 'night',
     patch: (role: DutyRoleAssignment) => DutyRoleAssignment | null,
+    log?: { action: DutyLogAction; actionLabel: string; detail: string },
   ): boolean => {
     if (!currentDuty) return false;
     const basis = currentDuty;
@@ -265,7 +290,9 @@ const DutySchedule: React.FC = () => {
         : role
     ));
     if (!roles.includes(next)) roles.push(next);
-    updateDuty(currentDuty.id, { roles }, basis);
+    const updates = { roles };
+    updateDuty(currentDuty.id, updates, basis);
+    if (log) logEdit(log.action, log.actionLabel, log.detail, basis, updates);
     return true;
   };
 
@@ -273,14 +300,39 @@ const DutySchedule: React.FC = () => {
     if (!tagModal) return false;
     const { date, group, category } = tagModal;
     return applyRolePatch(date, group, category, (role) => {
-      const source = role.posts.find((post) => post.person.trim() === fromPerson && postLabel(post.name) === label);
-      if (!source) return null;
-      if (role.posts.some((post) => post.person.trim() === toPerson && postLabel(post.name) === label)) return null;
-      const posts = role.posts.filter((post) => !(post.person.trim() === fromPerson && postLabel(post.name) === label));
+      const exact = role.posts.filter((post) => post.person.trim() === fromPerson && postLabel(post.name) === label);
+      let movable = exact;
+      if (!exact.length) {
+        // 合并显示的上级标签（如「(左)一层」）移动时，把它下面属于该人的末级巡检岗位整体移走。
+        const zone = dutyRules?.zones.find(item => item.name === label);
+        if (!zone) return null;
+        const zoneIds = new Set<string>([zone.id]);
+        for (let changed = true; changed;) {
+          changed = false;
+          for (const item of dutyRules?.zones ?? []) {
+            if (item.parentId && zoneIds.has(item.parentId) && !zoneIds.has(item.id)) {
+              zoneIds.add(item.id);
+              changed = true;
+            }
+          }
+        }
+        movable = role.posts.filter((post) => post.person.trim() === fromPerson
+          && post.zoneId && zoneIds.has(post.zoneId));
+      }
+      if (!movable.length) return null;
+      const movableKeys = new Set(movable.map(post => `${postLabel(post.name)}|${post.zoneId ?? ''}`));
+      if (role.posts.some((post) => post.person.trim() === toPerson
+        && movableKeys.has(`${postLabel(post.name)}|${post.zoneId ?? ''}`))) return null;
+      const moving = new Set(movable);
+      const posts = role.posts.filter((post) => !moving.has(post));
       if (role.leader?.trim() !== fromPerson && !posts.some(post => post.person.trim() === fromPerson)) {
         posts.push({ person: fromPerson, name: '' });
       }
-      return { ...role, posts: sortRolePosts([...posts, { ...source, person: toPerson }]) };
+      return { ...role, posts: sortRolePosts([...posts, ...movable.map(post => ({ ...post, person: toPerson }))]) };
+    }, {
+      action: 'move-tag',
+      actionLabel: '标签拖动',
+      detail: `${date} ${group || '长白班'} ${category === 'night' ? '夜班' : '白班'}：把「${label}」从 ${fromPerson} 移给 ${toPerson}`,
     });
   };
 
@@ -296,19 +348,75 @@ const DutySchedule: React.FC = () => {
         ? { ...post, name, kind: dutyPostKind(name) }
         : post));
       return { ...role, posts: sortRolePosts(posts) };
+    }, {
+      action: 'rename-tag',
+      actionLabel: '标签改名',
+      detail: `${date} ${group || '长白班'} ${category === 'night' ? '夜班' : '白班'}：把 ${person} 的「${label}」改为「${name}」`,
     });
+  };
+
+  // 勾选需要巡检的人员后，按值班规则权重重新分配巡检标签；未勾选的人保留做表/保洁/休息等非巡检标签。
+  const handleAssignPatrol = (checked: string[]): DutyTagPerson[] | null => {
+    if (!tagModal || !dutyRules || !currentDuty) return null;
+    const { date, group, category } = tagModal;
+    const target = findRole(date, group, category);
+    if (!target) return null;
+    const days = (Date.parse(date) - Date.parse(dutyRules.rotation.anchorDate || date)) / 86400000;
+    const round = Number.isFinite(days) ? Math.max(0, Math.floor(days / Math.max(1, dutyRules.rotation.groupOrder.length))) : 0;
+    const previousPatrolPosts = target.posts.filter(post =>
+      post.zoneId && (post.kind ?? dutyPostKind(post.name)) === 'patrol');
+    // 白班主巡检/辅助巡检的固定顺序取自发布底表，不能用已按轮换排序的计算结果反推，
+    // 否则点击辅助巡检时会与服务台预览拿到的固定份额不一致。
+    const sourceRoles = normalizeRolePersonOrder((storedDuty ?? currentDuty).roles ?? []);
+    const sourceMatches = sourceRoles.filter(role => role.date === date && role.group === group);
+    const sourceRole = sourceMatches.find(role => roleShiftCategory(role.shiftType) === category)
+      ?? (sourceMatches.length === 1 ? sourceMatches[0] : undefined);
+    const whiteRoles = category === 'white' ? whitePatrolRoles(sourceRole ?? target) : { main: [], assist: [] };
+    const rows = category === 'white'
+      ? whitePatrolRows(dutyRules, category, checked, round, whiteRoles.main, whiteRoles.assist)
+      : balancePatrol(dutyRules, category, checked, round, previousPatrolPosts);
+    const assigned = new Map(rows.map(row => [row.person, row.tags.map((name, i) => ({ name, zoneId: row.zoneIds[i] }))]));
+    const posts: DutyRoleAssignment['posts'] = target.posts.filter(post =>
+      post.name && ((post.kind ?? dutyPostKind(post.name)) !== 'patrol' || postLabel(post.name) === '辅助巡检'));
+    for (const person of checked) {
+      for (const tag of assigned.get(person) ?? []) {
+        posts.push({ person, name: tag.name, kind: 'patrol', zoneId: tag.zoneId });
+      }
+    }
+    // 被取消勾选的人如果原本只有巡检标签，仍保留在名单里（空岗位名显示为当班）。
+    const kept = new Set(posts.map(post => post.person.trim()));
+    for (const post of target.posts) {
+      const person = post.person.trim();
+      if (!person || kept.has(person) || checked.includes(person) || target.leader?.trim() === person) continue;
+      posts.push({ person, name: '' });
+      kept.add(person);
+    }
+    const next: DutyRoleAssignment = { ...target, posts: sortRolePosts(posts) };
+    const roles = (currentDuty.roles || []).map(role => (
+      role.date === target.date && role.group === target.group
+        && roleShiftCategory(role.shiftType) === roleShiftCategory(target.shiftType) ? next : role
+    ));
+    if (!roles.includes(next)) roles.push(next);
+    const updates = { roles };
+    updateDuty(currentDuty.id, updates, currentDuty);
+    logEdit('patrol', '巡检勾选', `${date} ${group || '长白班'} ${category === 'night' ? '夜班' : '白班'}：巡检人员 ${checked.join('、') || '（无）'}`, currentDuty, updates);
+    const section = selectedSections.find(s => s.onDutyGroup === group && s.shiftType === category);
+    return section ? aggregateModalPersons(dutyPeople(section, next, dutyRules), dutyRules, category) : null;
   };
 
   // 人员交换：整体替换班次列表（swapPersonnel 已在弹窗内完成对调）
 
   const handleApplySwap = (newShifts: DutyShift[]) => {
     if (!currentDuty) return;
-    updateDuty(currentDuty.id, { shifts: newShifts }, editBasis ?? currentDuty);
+    const basis = editBasis ?? currentDuty;
+    const updates = { shifts: newShifts };
+    updateDuty(currentDuty.id, updates, basis);
+    logEdit('swap', '人员交换', `${longPressDate || ''} 与 ${swapTargetDate || ''} 人员交换`, basis, updates);
     setSwapOpen(false);
     setLongPressDate(null);
     setSwapTargetDate(null);
     setSwapPickTarget(false);
-    showSuccess(sharedReference ? '人员交换已保存，正在同步' : '人员交换成功');
+    showSuccess(approvalRequired ? '人员交换已提交管理员审核，等待批准' : sharedReference ? '人员交换已保存，正在同步' : '人员交换成功');
   };
 
   // 推算未来排班弹窗
@@ -371,6 +479,30 @@ const DutySchedule: React.FC = () => {
   const pendingSync = shared?.pending.reduce((total, batch) =>
     batch.submitted ? total : total + Object.keys(batch.changes).length, 0) ?? 0;
   const currentDuty = useMemo(() => storedDuty && dutyWithSharedAnnotations(storedDuty), [storedDuty]);
+  // 共享值班表且当前不是管理员：所有编辑都只提交管理员审核，不直接生效。
+  const approvalRequired = !!sharedReference && !isAdmin;
+
+  // 记录一次值班表编辑操作：共享表非管理员记为待审批，其余记为已生效。
+  const logEdit = (
+    action: DutyLogAction, actionLabel: string, detail: string,
+    basis: DutyScheduleData, updates: Partial<DutyScheduleData>,
+  ) => {
+    if (!storedDuty) return;
+    const changes = [...editedRows(basis, updates)].map(([key, edit]) => ({ key, before: edit.before, after: edit.value }));
+    if (!changes.length) return;
+    const shared = !!sharedReference;
+    const pending = shared && !isAdmin;
+    const keys = new Set(changes.map(change => change.key));
+    const pendingBatches = useDutyScheduleStore.getState().getDuty(storedDuty.id)?.sharedAnnotations?.pending ?? [];
+    const batchId = pending
+      ? [...pendingBatches].reverse().find(batch => !batch.submitted
+          && Object.keys(batch.changes).some(key => keys.has(key)))?.id
+      : undefined;
+    recordDutyLogs({
+      dutyId: storedDuty.id, dutyName: storedDuty.name, action, actionLabel, detail,
+      changes, status: pending ? 'pending' : 'applied', shared, batchId,
+    });
+  };
 
   // 旧版规则只合并标签，显式发布后的规则同时参与巡检分配。
   const [ruleSnapshot, setRuleSnapshot] = useState<{ key: string; rules: DutyRules; published: boolean }>();
@@ -506,22 +638,81 @@ const DutySchedule: React.FC = () => {
 
   const firstOfView = formatDate(new Date(viewYear, viewMonth, 1));
   const weekAnchor = selectedDate?.slice(0, 7) === firstOfView.slice(0, 7) ? selectedDate : firstOfView;
-  const calendarCells = useMemo(() => calendarDays(showFullMonth, weekAnchor, viewYear, viewMonth, todayStr),
-    [showFullMonth, weekAnchor, viewYear, viewMonth, todayStr]);
+  const displayFullMonth = showFullMonth || calendarCollapsing;
+  const calendarCells = useMemo(() => calendarDays(displayFullMonth, weekAnchor, viewYear, viewMonth, todayStr),
+    [displayFullMonth, weekAnchor, viewYear, viewMonth, todayStr]);
+
+  const syncViewToSelected = () => {
+    if (!selectedDate) return;
+    const date = new Date(`${selectedDate}T00:00:00`);
+    if (Number.isNaN(date.getTime())) return;
+    if (date.getFullYear() !== viewYear || date.getMonth() !== viewMonth) {
+      setViewYear(date.getFullYear());
+      setViewMonth(date.getMonth());
+    }
+  };
 
   useLayoutEffect(() => {
+    const changed = lastExpandedRef.current !== calendarExpanded;
+    lastExpandedRef.current = calendarExpanded;
+    if (!changed) return;
     const grid = calendarGridRef.current;
     const start = calendarStartHeight.current;
     calendarStartHeight.current = undefined;
-    if (!grid || start === undefined || typeof grid.animate !== 'function') return;
-    const end = grid.getBoundingClientRect().height;
-    if (start === end) return;
+    const finishCollapse = () => {
+      setCalendarCollapsing(false);
+      if (pendingViewSyncRef.current) {
+        pendingViewSyncRef.current = false;
+        syncViewToSelected();
+      }
+    };
+    if (!grid || start === undefined || typeof grid.animate !== 'function') {
+      finishCollapse();
+      return;
+    }
+    // 收起时格子仍是整月，目标高度取单行日期格高度；展开时取整月实际高度。
+    const cell = grid.querySelector('.duty-day') as HTMLElement | null;
+    const end = calendarExpanded
+      ? grid.getBoundingClientRect().height
+      : (cell?.getBoundingClientRect().height ?? 48);
+    if (start === end) {
+      finishCollapse();
+      return;
+    }
+    // 不在这里 cancel：StrictMode 会重复执行 effect，取消会让展开/收起动画只播一半。
+    calendarAnimationRef.current?.cancel();
     const animation = grid.animate(
       [{ height: `${start}px`, overflow: 'hidden' }, { height: `${end}px`, overflow: 'hidden' }],
-      { duration: 240, easing: 'cubic-bezier(0.2, 0, 0, 1)' },
+      { duration: 260, easing: 'cubic-bezier(0.2, 0, 0, 1)', fill: 'forwards' },
     );
-    return () => animation.cancel();
+    calendarAnimationRef.current = animation;
+    animation.onfinish = () => {
+      if (calendarAnimationRef.current !== animation) return;
+      if (calendarExpanded) {
+        // 展开结束：自然高度已等于动画终点，直接清理动画即可。
+        animation.cancel();
+        calendarAnimationRef.current = null;
+        return;
+      }
+      // 收起结束：保留 forwards 填充，等 React 把格子切回单周后再取消动画，
+      // 否则动画一结束会先弹回整月高度再收起，形成闪屏。
+      finishCollapse();
+    };
   }, [calendarExpanded, calendarCells]);
+
+  // 收起动画结束、格子切回单周后，再取消 forwards 填充，避免高度回弹闪一下。
+  useLayoutEffect(() => {
+    if (calendarCollapsing || calendarExpanded) return;
+    const animation = calendarAnimationRef.current;
+    if (!animation) return;
+    animation.cancel();
+    calendarAnimationRef.current = null;
+  }, [calendarCollapsing, calendarExpanded, calendarCells]);
+
+  useEffect(() => () => {
+    calendarAnimationRef.current?.cancel();
+    calendarAnimationRef.current = null;
+  }, []);
 
   // 选中日期所在自然周（ISO 周，周一→周日）的演练，供「本周演练」信息卡片展示。
   // 优先用年度计划表展开的周演练（每周通常 1-2 项，不标注班组）；
@@ -544,13 +735,22 @@ const DutySchedule: React.FC = () => {
     showCalendarDate(next);
   };
   const toggleCalendar = () => {
-    if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      calendarStartHeight.current = calendarGridRef.current?.getBoundingClientRect().height;
+    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (calendarExpanded) {
+      if (!reduce) {
+        calendarStartHeight.current = calendarGridRef.current?.getBoundingClientRect().height;
+        setCalendarCollapsing(true);
+        pendingViewSyncRef.current = true;
+      } else {
+        syncViewToSelected();
+      }
+      setCalendarExpanded(false);
+    } else {
+      pendingViewSyncRef.current = false;
+      if (!reduce) calendarStartHeight.current = calendarGridRef.current?.getBoundingClientRect().height;
+      setCalendarCollapsing(false);
+      setCalendarExpanded(true);
     }
-    if (calendarExpanded && selectedDate !== weekAnchor) {
-      setSelectedDate(weekAnchor);
-    }
-    setCalendarExpanded(!calendarExpanded);
   };
   const goToday = () => showCalendarDate(new Date());
   const previousPeriod = showFullMonth ? '上个月' : '上周';
@@ -603,6 +803,11 @@ const DutySchedule: React.FC = () => {
   const handleConfirmImport = () => {
     if (!importPreview) return;
     const id = importDuty(importPreview.schedule);
+    recordDutyLogs({
+      dutyId: id, dutyName: importPreview.schedule.name, action: 'import', actionLabel: '导入值班表',
+      detail: `导入「${importPreview.schedule.name}」，共 ${importPreview.preview.totalShifts} 条班次`,
+      status: 'applied', shared: false,
+    });
     setCurrentDutyId(id);
     localStorage.setItem(STORAGE_KEY_CURRENT_DUTY, id);
 
@@ -650,6 +855,11 @@ const DutySchedule: React.FC = () => {
         description: `推算：${result.fromDate} ~ ${result.endDate}，新增 ${result.totalDays} 天 / ${result.shifts.length} 条班次`,
         shifts: mergedShifts,
         roles: mergedRoles
+      });
+      recordDutyLogs({
+        dutyId: id, dutyName: `${currentDuty.name}（推算至${result.endDate}）`, action: 'forecast', actionLabel: '推算未来排班',
+        detail: `推算 ${result.fromDate} ~ ${result.endDate}，新增 ${result.shifts.length} 条班次`,
+        status: 'applied', shared: false,
       });
       setCurrentDutyId(id);
       localStorage.setItem(STORAGE_KEY_CURRENT_DUTY, id);
@@ -737,12 +947,23 @@ const DutySchedule: React.FC = () => {
         // 索引 sha 与实际内容可能不同步（Git SHA-1 / SHA-256），这里按实际展示内容判断，
         // 内容确实没变化时不要提示「更新成功」，以免用户以为界面没刷新
         if (sameDutyContent(localExist, merged)) showInfo(`「${newDuty.name}」已是最新，无需重复下载`);
-        else showSuccess(`「${newDuty.name}」更新成功，本地标注已保留`);
+        else {
+          recordDutyLogs({
+            dutyId: localExist.id, dutyName: newDuty.name, action: 'download', actionLabel: '下载更新值班表',
+            detail: `更新「${newDuty.name}」，本地标注已保留`, status: 'applied', shared: false, snapshot: localExist,
+          });
+          showSuccess(`「${newDuty.name}」更新成功，本地标注已保留`);
+        }
       } else if (localExist) {
         // 已存在且无更新的记录：避免重复新建
         showInfo(`「${newDuty.name}」已是最新，无需重复下载`);
       } else {
-        handleSelectDuty(importDutyWithSha(newDuty, duty.sha, duty.filename));
+        const id = importDutyWithSha(newDuty, duty.sha, duty.filename);
+        recordDutyLogs({
+          dutyId: id, dutyName: newDuty.name, action: 'download', actionLabel: '下载值班表',
+          detail: `下载「${newDuty.name}」`, status: 'applied', shared: false,
+        });
+        handleSelectDuty(id);
         showSuccess(`「${newDuty.name}」下载成功`);
       }
       if (localExist) handleSelectDuty(localExist.id);
@@ -755,7 +976,14 @@ const DutySchedule: React.FC = () => {
 
   const handleDeleteConfirm = () => {
     if (!dutyToDelete) return;
+    const target = duties.find(d => d.id === dutyToDelete);
     deleteDuty(dutyToDelete);
+    if (target) {
+      recordDutyLogs({
+        dutyId: target.id, dutyName: target.name, action: 'delete', actionLabel: '删除值班表',
+        detail: `删除「${target.name}」`, status: 'applied', shared: false, snapshot: target,
+      });
+    }
     if (currentDutyId === dutyToDelete) { setCurrentDutyId(null); localStorage.removeItem(STORAGE_KEY_CURRENT_DUTY); }
     showSuccess('已删除');
     closeDeleteModal();
@@ -966,10 +1194,15 @@ const DutySchedule: React.FC = () => {
           })}
         </div>
         {!swapPickTarget && (
-          <div className="mb-4 mt-2 flex justify-center">
-            <button type="button" onClick={toggleCalendar} className="duty-month-today"
+          <div className="mb-1 mt-0.5 flex justify-center">
+            <button type="button" onClick={toggleCalendar} className="duty-month-toggle"
+              title={calendarExpanded ? '收起月历' : '展开整月'}
+              aria-label={calendarExpanded ? '收起月历' : '展开整月'}
               aria-expanded={calendarExpanded} aria-controls="duty-calendar">
-              {calendarExpanded ? '收起月历' : '展开整月'}
+              <svg viewBox="0 0 8975 1024" aria-hidden="true">
+                <path className="duty-month-toggle-wing" fill="currentColor" d="M6549.985882 0c404.178824 0 730.654118 128 977.197177 384 326.716235 363.881412 788.178824 536.455529 1387.64047 518.204235l1.807059 60.235294c-616.207059 18.733176-1094.957176-160.286118-1433.6-537.419294C7249.136941 182.091294 6938.503529 60.235294 6549.985882 60.235294H2366.644706c-388.517647 0-699.090824 121.856-933.827765 365.568-337.92 376.350118-816.609882 555.369412-1432.877176 536.636235l1.807059-60.235294c599.461647 18.251294 1060.924235-154.322824 1386.917647-517.421176C1636.050824 128 1962.465882 0 2366.704941 0h4183.220706z" />
+                <path className="duty-month-toggle-arrow" fill="currentColor" d="M4451.388235 526.034824a54.633412 54.633412 0 0 1 73.125647 0l430.561883 387.373176a44.935529 44.935529 0 0 1 15.239529 33.370353c0 12.589176-5.541647 24.636235-15.239529 33.310118-20.239059 18.070588-52.043294 18.070588-72.282353 0l-394.420706-352.256-393.577412 352.256a55.296 55.296 0 0 1-73.065412 0 44.875294 44.875294 0 0 1-15.179294-33.310118c0-12.649412 5.481412-24.696471 15.179294-33.370353z" />
+              </svg>
             </button>
           </div>
         )}
@@ -1047,8 +1280,8 @@ const DutySchedule: React.FC = () => {
                       const openTags = roster.length > 0
                         ? () => setTagModal({
                             title: `${g ? `${g} 班组` : '长白班'} · ${shiftLabel}`,
-                            subtitle: `${selectedDate} · 按姓名分组显示全部标签`,
-                            persons: roster,
+                            subtitle: selectedDate,
+                            persons: aggregateModalPersons(roster, dutyRules, sec.shiftType),
                             date: selectedDate,
                             group: g,
                             category: sec.shiftType === 'night' ? 'night' : 'white',
@@ -1359,6 +1592,8 @@ const DutySchedule: React.FC = () => {
         persons={tagModal?.persons || []}
         onMoveTag={handleMoveDutyTag}
         onRenameTag={handleRenameDutyTag}
+        onAssignPatrol={handleAssignPatrol}
+        approvalRequired={approvalRequired}
         onClose={() => setTagModal(null)}
       />
 

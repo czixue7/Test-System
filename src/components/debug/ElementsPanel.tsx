@@ -44,9 +44,9 @@ function DOMTree({ node, selected, select, depth = 0 }: { node: Element; selecte
   const [open, setOpen] = useState(depth < 1);
   const children = [...node.children].filter(isInspectableElement);
   return <div className="debug-dom-node">
-    <div className={`debug-dom-line ${node === selected ? 'debug-dom-line--selected' : ''}`}>
-      <button type="button" className="debug-dom-expand" aria-label={`${open ? '折叠' : '展开'} ${node.tagName.toLowerCase()}`} aria-expanded={open} disabled={!children.length} onClick={() => setOpen(!open)}>{children.length ? open ? '⌄' : '›' : '·'}</button>
-      <button type="button" className="debug-dom-name" title={elementLabel(node)} onClick={() => select(node)}>&lt;{elementLabel(node)}&gt;</button>
+    <div className={`debug-dom-line ${node === selected ? 'debug-dom-line--selected' : ''}`} onClick={() => select(node)}>
+      <button type="button" className="debug-dom-expand" aria-label={`${open ? '折叠' : '展开'} ${node.tagName.toLowerCase()}`} aria-expanded={open} disabled={!children.length} onClick={event => { event.stopPropagation(); setOpen(!open); }}>{children.length ? open ? '⌄' : '›' : '·'}</button>
+      <button type="button" className="debug-dom-name" title={elementLabel(node)} onClick={event => { event.stopPropagation(); select(node); }}>&lt;{elementLabel(node)}&gt;</button>
       {!!children.length && <small>{children.length}</small>}
     </div>
     {open && depth < 30 && <div className="debug-dom-children">{children.slice(0, 100).map((child, index) => <DOMTree key={index} node={child} selected={selected} select={select} depth={depth + 1} />)}{children.length > 100 && <p className="debug-inline-note">仅显示前 100 个子元素，请使用选择器定位</p>}</div>}

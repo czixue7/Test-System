@@ -288,6 +288,43 @@ export interface SharedDutyState {
   decided?: string[];
 }
 
+/** 值班表操作记录的动作类型。 */
+export type DutyLogAction =
+  | 'patrol' | 'move-tag' | 'rename-tag' | 'drills' | 'roles' | 'swap'
+  | 'import' | 'forecast' | 'download' | 'delete' | 'revert' | 'approve' | 'reject';
+
+/** 值班表操作记录的审批/生效状态。 */
+export type DutyLogStatus = 'applied' | 'pending' | 'approved' | 'rejected' | 'reverted' | 'cancelled';
+
+/** 一条值班表操作记录：按变更 key 记录操作前后内容与审批结果，便于追溯和撤回。 */
+export interface DutyLogEntry {
+  id: string;
+  /** 同一次用户操作产生的多条记录共用同一个 operationId */
+  operationId: string;
+  time: string;
+  dutyId: string;
+  dutyName: string;
+  action: DutyLogAction;
+  actionLabel: string;
+  detail?: string;
+  key?: string;
+  before?: DutyAnnotation;
+  after?: DutyAnnotation;
+  status: DutyLogStatus;
+  operator: string;
+  operatorRole: 'admin' | 'member' | 'anonymous';
+  batchId?: string;
+  approvalId?: string;
+  /** 管理员批复时间（秒） */
+  reviewedAt?: number;
+  revertedAt?: string;
+  /** 撤回记录指向被撤回的原记录 */
+  revertOf?: string;
+  shared?: boolean;
+  /** 删除操作保存的整表快照，用于撤回删除 */
+  snapshot?: DutySchedule;
+}
+
 /** 岗位标签的一组颜色：文字、边框、底色 */
 export interface DutyTagColorValue {
   color: string;
@@ -338,6 +375,8 @@ export interface DutyRuleRotation {
   groupOrder: string[];
   leaders: { white: string[]; night: string[] };
   posts: { white: string[]; night: string[] };
+  /** 参与自动巡检区域分配的班组；留空表示全部班组参与。 */
+  patrolGroups?: string[];
 }
 
 /** 值班规则：与服务端 `.{workbook}.rules.json` 侧车文件同构。 */

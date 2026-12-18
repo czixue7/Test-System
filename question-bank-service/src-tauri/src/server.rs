@@ -585,7 +585,7 @@ pub async fn desk_request(
 }
 /// 这些接口的请求/响应体含账号、标注和规则内容，不写入流量日志明细。
 fn private_api(path: &str) -> bool {
-    ["/api/v1/accounts", "/api/v1/duty-shared/", "/api/v1/duty-rules/", "/api/v1/duty-rule-drafts/"]
+    ["/api/v1/accounts", "/api/v1/duty-shared/", "/api/v1/duty-rules/", "/api/v1/duty-rule-drafts/", "/api/v1/duty-rule-versions/"]
         .iter()
         .any(|prefix| path.starts_with(prefix))
 }
@@ -640,6 +640,30 @@ async fn duty_rules_route(
         else { crate::duty_rules::read(&document) }
     })
         .await.map_err(|error| (500, error.to_string()))??;
+    Ok(response(200, value))
+}
+
+async fn duty_rule_versions_route(
+    state: &Arc<Shared>,
+    method: &str,
+    rest: &str,
+    body: &[u8],
+    account: Option<&crate::accounts::PublicUser>,
+) -> ApiResult {
+    require_admin(account)?;
+    if !matches!(method, "GET" | "POST") {
+        return Err((405, "版本管理仅支持 GET / POST".into()));
+    }
+    let (id, relative) = rest.split_once('/').ok_or((404, "找不到发布排班表".into()))?;
+    let (file, _) = published_duty(state, id, relative)?;
+    let _guard = state.duty_lock.lock().await;
+    let document = crate::duty_rules::document(&file)?;
+    let body = body.to_vec();
+    let rollback = method == "POST";
+    let value = tokio::task::spawn_blocking(move || {
+        if rollback { crate::duty_rules::rollback(&document, &body) }
+        else { crate::duty_rules::versions(&document) }
+    }).await.map_err(|error| (500, error.to_string()))??;
     Ok(response(200, value))
 }
 
@@ -1061,6 +1085,9 @@ async fn route(
         Some(token) => crate::accounts::from_token(&state.data_dir, token)?,
         None => None,
     };
+    if let Some(rest) = path.strip_prefix("/api/v1/duty-rule-versions/") {
+        return duty_rule_versions_route(state, method, rest, body, account.as_ref()).await;
+    }
     if let Some(rest) = path.strip_prefix("/api/v1/duty-rules/") {
         return duty_rules_route(state, method, rest, body, account.as_ref(), false).await;
     }

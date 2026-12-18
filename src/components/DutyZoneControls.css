@@ -34,8 +34,11 @@
 .sheet-white, .sheet-night { overflow: auto; }
 
 .zone-scroll { container-type: inline-size; margin-top: 5px; }
-.zone-columns { display: grid; align-items: start; column-gap: 16px; padding: 0 9px 0 2px; }
-.zone-branch { min-width: 0; }
+.zone-columns { display: grid; align-items: stretch; column-gap: 0; padding: 0 9px 0 2px; }
+.zone-branch { min-width: 0; padding: 0 12px; }
+.zone-branch:first-child { padding-left: 0; }
+.zone-branch:last-child { padding-right: 0; }
+.zone-branch + .zone-branch { border-left: 1px solid color-mix(in srgb, currentColor 32%, transparent); }
 .zone-line {
   display: grid; grid-template-columns: minmax(0, 1fr) 78px auto auto auto;
   align-items: center; gap: 4px; padding-block: 3px; font-size: 12px;

@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { parseJsonDutyText, parseDutyExcelFile } from '../src/utils/dutyParsers';
 import { inferDutyRules, publishedPatrolRole, balancePatrol, recognitionSummary } from '../src/utils/dutyRuleInference';
-import { assignDutyTag, aggregatePatrolTags, syncPatrolReferences, referencedLeaves, zoneRows, insertParentZone, validateDraft, normalizeDutyRules } from '../src/utils/dutyRules';
+import { assignDutyTag, aggregatePatrolTags, syncPatrolReferences, referencedLeaves, zoneRows, insertParentZone, validateDraft, normalizeDutyRules, emptyDutyRules } from '../src/utils/dutyRules';
 
 const fixture = {
   roles: [
@@ -47,6 +47,53 @@ draft.zones[0].weight = 2;
 const members = draft.roster[0].members;
 assert.deepEqual(balancePatrol(draft, 'white', members, 0).map(r => r.weight), [2, 2]);
 assert.equal(balancePatrol(draft, 'white', members, 1)[0].person, '乙');
+// 巡检分配按楼层顺序连续分段：柴发 → 一层 → … → 屋面，同一层尽量不拆给多人。
+const floorNames = ['柴发', '一层', '二层', '三层', '四层', '五层', '屋面'];
+const floorRules = normalizeDutyRules({
+  ...emptyDutyRules(),
+  zones: [
+    { id: 'd07', name: 'D07' },
+    ...floorNames.map((name, i) => ({ id: 'f' + i, name, parentId: 'd07', weight: 1 })),
+  ],
+  shifts: { white: floorNames.map((name, i) => ({ id: 't' + i, name, kind: 'patrol', zoneId: 'f' + i })), night: [] },
+});
+const split = balancePatrol(floorRules, 'white', ['甲', '乙'], 0);
+assert.deepEqual(split[0].tags, ['柴发', '一层', '二层']);
+assert.deepEqual(split[1].tags, ['三层', '四层', '五层', '屋面']);
+// 7 人分 5 层 + 柴发 + 屋面：权重尽量均衡，同层任务保持连续，每人最多涉及两个区域。
+const patrolZones = [{ id: 'd07', name: 'D07' }];
+for (const [id, name, weights] of [
+  ['gen', '柴发', [4, 4]],
+  ['f1', '一层', [4, 4, 4, 4, 4, 4, 1, 1]],
+  ['f2', '二层', [4, 4, 4, 4, 4, 4, 1, 1]],
+  ['f3', '三层', [4, 4, 4, 4, 4, 4, 1, 1]],
+  ['f4', '四层', [4, 4, 4, 4, 4, 4, 1, 1]],
+  ['f5', '五层', [4, 4, 4, 4, 4, 4, 1, 1]],
+  ['roof', '屋面', [3, 3]],
+] as const) {
+  patrolZones.push({ id, name, parentId: 'd07' });
+  weights.forEach((weight, i) => patrolZones.push({ id: `${id}-${i}`, name: `${name}-${i}`, parentId: id, weight }));
+}
+const patrolRules = normalizeDutyRules({
+  ...emptyDutyRules(),
+  zones: patrolZones,
+  shifts: { white: [], night: [{ id: 'd07-tag', name: 'D07', kind: 'patrol', zoneId: 'd07' }] },
+});
+const patrolRows = balancePatrol(patrolRules, 'night', ['甲', '乙', '丙', '丁', '戊', '己', '庚'], 0);
+const zoneFloor = (zoneId: string) => {
+  let current = patrolZones.find(z => z.id === zoneId);
+  while (current && current.parentId !== 'd07') current = patrolZones.find(z => z.id === current!.parentId);
+  return current?.id;
+};
+const patrolTarget = patrolRules.zones
+  .filter(z => z.id.includes('-'))
+  .reduce((sum, z) => sum + (z.weight ?? 0), 0) / patrolRows.length;
+for (const row of patrolRows) {
+  const floors = new Set(row.zoneIds.map(zoneFloor));
+  assert.ok(floors.size <= 2, `${row.person} 不应跨过多楼层: ${[...floors].join(',')}`);
+  assert.ok(Math.abs(row.weight - patrolTarget) <= 2, `${row.person} 权重应尽量接近平均值`);
+}
+assert.deepEqual(patrolRows.map(row => row.weight).sort((a, b) => a - b), [20, 20, 20, 20, 21, 21, 22]);
 draft.zones.forEach((z, i) => { z.parentId = i < 2 ? 'low' : 'all'; });
 draft.zones.push({ id: 'low', name: '低层', parentId: 'all' }, { id: 'all', name: '全楼' });
 const labels = (...names: string[]) => aggregatePatrolTags(names.map(label => ({ label, kind: 'patrol' })),
@@ -84,12 +131,16 @@ assert.equal(referencedLeaves(linked, 'night').length, 1);
 linked.zones.push({id:'four', parentId:'all', name:'四层', weight:1.5});
 assert.equal(zoneRows(linked.zones).find(row => row.zone.id === 'all')?.total, 5.5);
 assert.equal(zoneRows(linked.zones).find(row => row.zone.id === 'low')?.total, 3);
-const patrol = publishedPatrolRole(linked, 'A', 'white', '2026-01-01', ['甲']);
+const patrol = publishedPatrolRole(linked, 'A', 'white', '2026-01-01', ['乙']);
 assert.equal(patrol?.posts.length, 4);
-assert(patrol?.posts.every(post => post.person === '甲'));
+assert(patrol?.posts.every(post => post.person === '乙'));
+// 值班长默认不参与自动巡检分配。
+const withLeader = publishedPatrolRole(linked, 'A', 'white', '2026-01-01', ['甲', '乙'], schedule.roles![0]);
+assert.ok(withLeader?.posts.every(post => post.person === '乙'));
 assert.equal(balancePatrol(linked, 'white', ['甲'], 0)[0].weight, 5.5);
 linked.shifts.night = [];
-assert.equal(publishedPatrolRole(linked, 'A', 'night', '2026-01-02', ['乙'], patrol)?.posts.length, 0);
+// 夜班没有配置巡检区域标签时保留原有岗位，不能把已有巡检标签清空。
+assert.equal(publishedPatrolRole(linked, 'A', 'night', '2026-01-02', ['乙'], patrol)?.posts.length, 4);
 const original = draft.zones[0];
 const nested = insertParentZone(draft.zones, original.id, { id: 'middle', name: '中间层' });
 assert.equal(nested[0].parentId, 'low');

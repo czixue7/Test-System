@@ -19,6 +19,9 @@ pub struct Document {
     // 旧文件只有一份已生效规则。第一次保存草稿时冻结该版本。
     #[serde(default)]
     published: Option<Value>,
+    // 被新发布版本替换下来的历史发布快照，按时间顺序保存，用于撤回发布。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    history: Vec<Value>,
 }
 
 #[derive(Deserialize)]
@@ -145,6 +148,7 @@ fn validate(rules: &Value) -> bool {
     let rotation = &rules["rotation"];
     rotation.is_object() && date_key(&rotation["anchorDate"])
         && string_list(&rotation["groupOrder"], 64)
+        && (rotation["patrolGroups"].is_null() || string_list(&rotation["patrolGroups"], 64))
         && rotation["leaders"].is_object() && string_list(&rotation["leaders"]["white"], 256)
         && string_list(&rotation["leaders"]["night"], 256)
         && rotation["posts"].is_object() && string_list(&rotation["posts"]["white"], 256)
@@ -191,6 +195,88 @@ fn snapshot(doc: &Document) -> Value {
     json!({"revision":doc.revision,"rules":doc.rules,"updatedAt":doc.updated_at})
 }
 
+const HISTORY_LIMIT: usize = 50;
+
+fn trim_history(history: &mut Vec<Value>) {
+    if history.len() > HISTORY_LIMIT {
+        let remove = history.len() - HISTORY_LIMIT;
+        history.drain(0..remove);
+    }
+}
+
+fn version_entry(snapshot: &Value, current: bool) -> Value {
+    let rules = &snapshot["rules"];
+    let count = |value: &Value| value.as_array().map(|items| items.len()).unwrap_or(0);
+    json!({
+        "revision": snapshot["revision"].as_u64().unwrap_or(0),
+        "updatedAt": snapshot["updatedAt"].as_u64().unwrap_or(0),
+        "current": current,
+        "summary": {
+            "zones": count(&rules["zones"]),
+            "white": count(&rules["shifts"]["white"]),
+            "night": count(&rules["shifts"]["night"]),
+            "drills": count(&rules["drills"]),
+            "roster": count(&rules["roster"]),
+        },
+    })
+}
+
+pub fn versions(file: &Path) -> Result<Value, ApiError> {
+    let doc = load(file)?;
+    let mut list = Vec::new();
+    if let Some(current) = doc.published.as_ref() {
+        list.push(version_entry(current, true));
+    }
+    for snapshot in doc.history.iter().rev() {
+        list.push(version_entry(snapshot, false));
+    }
+    let published_revision = doc.published.as_ref()
+        .and_then(|item| item["revision"].as_u64())
+        .unwrap_or(doc.revision);
+    Ok(json!({
+        "revision": doc.revision,
+        "publishedRevision": published_revision,
+        "versions": list,
+    }))
+}
+
+pub fn rollback(file: &Path, body: &[u8]) -> Result<Value, ApiError> {
+    let input: Value = serde_json::from_slice(body).map_err(|_| (400, "撤回请求无效".into()))?;
+    let target_revision = input["targetRevision"].as_u64().ok_or((400, "请指定要撤回到的版本".into()))?;
+    let mut doc = load(file)?;
+    let Some(current) = doc.published.clone() else {
+        return Err((409, "当前还没有已发布版本".into()));
+    };
+    let current_revision = current["revision"].as_u64();
+    if current_revision == Some(target_revision) {
+        return Err((400, "当前已是该发布版本".into()));
+    }
+    let Some(index) = doc.history.iter().position(|item| item["revision"].as_u64() == Some(target_revision)) else {
+        return Err((404, "找不到该发布版本".into()));
+    };
+    let target = doc.history.remove(index);
+    if !validate(&target["rules"]) { return Err((400, "该历史版本规则无效".into())); }
+    if let Some(revision) = current_revision {
+        if !doc.history.iter().any(|item| item["revision"].as_u64() == Some(revision)) {
+            doc.history.push(current);
+        }
+    }
+    trim_history(&mut doc.history);
+    doc.published = Some(target.clone());
+    doc.rules = target["rules"].clone();
+    // 撤回也会更新草稿内容，因此递增草稿版本，避免旧草稿覆盖。
+    doc.revision = doc.revision.checked_add(1).ok_or((500, "值班规则版本超出范围".into()))?;
+    doc.updated_at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    write_json(file, &doc).map_err(|error| (500, error))?;
+    Ok(json!({
+        "revision": doc.revision,
+        "publishedRevision": target_revision,
+        "rules": doc.rules,
+        "updatedAt": doc.updated_at,
+    }))
+}
+
 pub fn read(file: &Path) -> Result<Value, ApiError> {
     let doc = load(file)?;
     Ok(doc.published.clone().unwrap_or_else(|| snapshot(&doc)))
@@ -211,6 +297,12 @@ pub fn publish(file: &Path, body: &[u8]) -> Result<Value, ApiError> {
         return Err((409, "草稿版本已变化，请重新载入确认后发布".into()));
     }
     if !validate(&doc.rules) { return Err((400, "请检查规则后再发布".into())); }
+    if let Some(previous) = doc.published.take() {
+        if previous["revision"].as_u64() != Some(doc.revision) {
+            doc.history.push(previous);
+            trim_history(&mut doc.history);
+        }
+    }
     let mut value = snapshot(&doc);
     value["published"] = json!(true);
     value["updatedAt"] = json!(std::time::SystemTime::now()
@@ -322,6 +414,44 @@ mod tests {
         publish(&file, br#"{"expectedRevision":2}"#).unwrap();
         assert_eq!(read(&file).unwrap()["rules"], next);
         assert_eq!(save(&file, body.as_bytes()).unwrap_err().0, 409);
+        assert_eq!(fs::read(&workbook).unwrap(), b"{}");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn publish_history_can_rollback_and_forward() {
+        let dir = std::env::temp_dir().join(format!("duty-rules-history-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let workbook = dir.join("排班表.json");
+        fs::write(&workbook, b"{}").unwrap();
+        let file = document(&workbook).unwrap();
+        let first = rules(json!([{"id":"a","name":"一层","weight":2.5}]),
+            json!([{"id":"p","name":"巡检","kind":"patrol","zoneId":"a"}]));
+        let second = rules(json!([{"id":"a","name":"一层","weight":7}]),
+            json!([{"id":"p","name":"巡检","kind":"patrol","zoneId":"a"}]));
+        assert_eq!(save(&file, json!({"rules":first,"expectedRevision":0}).to_string().as_bytes()).unwrap().1["revision"], 1);
+        publish(&file, br#"{"expectedRevision":1}"#).unwrap();
+        assert_eq!(save(&file, json!({"rules":second,"expectedRevision":1}).to_string().as_bytes()).unwrap().1["revision"], 2);
+        publish(&file, br#"{"expectedRevision":2}"#).unwrap();
+        let listed = versions(&file).unwrap();
+        assert_eq!(listed["publishedRevision"], 1 + 1);
+        assert_eq!(listed["versions"].as_array().unwrap().iter().map(|item| item["revision"].as_u64().unwrap()).collect::<Vec<_>>(), vec![2, 1, 0]);
+        assert_eq!(listed["versions"][0]["current"], true);
+        assert_eq!(listed["versions"][1]["current"], false);
+        assert_eq!(listed["versions"][0]["summary"]["zones"], 1);
+        assert_eq!(read(&file).unwrap()["rules"], second);
+        let rolled = rollback(&file, br#"{"targetRevision":1}"#).unwrap();
+        assert_eq!(rolled["revision"], 3);
+        assert_eq!(rolled["publishedRevision"], 1);
+        assert_eq!(rolled["rules"], first);
+        assert_eq!(read(&file).unwrap()["rules"], first);
+        assert_eq!(super::draft(&file).unwrap()["publishedRevision"], 1);
+        let listed = versions(&file).unwrap();
+        assert_eq!(listed["versions"].as_array().unwrap().iter().map(|item| item["revision"].as_u64().unwrap()).collect::<Vec<_>>(), vec![1, 2, 0]);
+        assert_eq!(rollback(&file, br#"{"targetRevision":2}"#).unwrap()["publishedRevision"], 2);
+        assert_eq!(read(&file).unwrap()["rules"], second);
+        assert_eq!(rollback(&file, br#"{"targetRevision":2}"#).unwrap_err().0, 400);
+        assert_eq!(rollback(&file, br#"{"targetRevision":99}"#).unwrap_err().0, 404);
         assert_eq!(fs::read(&workbook).unwrap(), b"{}");
         fs::remove_dir_all(dir).unwrap();
     }

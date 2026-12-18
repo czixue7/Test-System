@@ -6,6 +6,7 @@ import { BrowserRouter, Navigate, Routes, Route } from 'react-router-dom';
 import { useQuestionBankStore } from './store/questionBankStore';
 import { useRecordStore } from './store/recordStore';
 import { useDutyScheduleStore } from './store/dutyScheduleStore';
+import { useDutyLogStore } from './store/dutyLogStore';
 import { autoLoadLastModel } from './utils/aiGrading';
 import Toast from './components/Toast';
 import DebugConsole from './components/DebugConsole';
@@ -28,10 +29,10 @@ const DownloadBanks = lazy(() => import('./pages/DownloadBanks'));
 const ManageBanks = lazy(() => import('./pages/ManageBanks'));
 const DutySchedule = lazy(() => import('./pages/DutySchedule'));
 const DutyApprovals = lazy(() => import('./pages/DutyApprovals'));
+const DutyLogs = lazy(() => import('./pages/DutyLogs'));
 const DutyRules = lazy(() => import('./pages/DutyRules'));
 const KnowledgeBase = lazy(() => import('./pages/KnowledgeBase'));
 const KnowledgeItemView = lazy(() => import('./pages/KnowledgeItemView'));
-const PreDrill = lazy(() => import('./pages/PreDrill'));
 
 // 开屏默认主页：只在应用启动、且地址为根路径时跳转一次。
 // 之后的页面跳转（例如点击底部「首页」）仍按用户操作执行，不会被反复重定向。
@@ -75,7 +76,8 @@ const App: React.FC = () => {
         const loadData = Promise.all([
           loadBanks().catch(err => console.error('加载题库失败:', err)),
           loadRecords().catch(err => console.error('加载记录失败:', err)),
-          loadDuties().catch(err => console.error('加载值班表失败:', err))
+          loadDuties().catch(err => console.error('加载值班表失败:', err)),
+          useDutyLogStore.getState().loadLogs().catch(err => console.error('加载操作记录失败:', err))
         ]);
 
         // 等待数据加载或超时（最多3秒）
@@ -175,10 +177,10 @@ const App: React.FC = () => {
             <Route path="/manage-banks" element={<ManageBanks />} />
             <Route path="/duty" element={<DutySchedule />} />
             <Route path="/duty-approvals" element={<DutyApprovals />} />
+            <Route path="/duty-logs" element={<DutyLogs />} />
             <Route path="/duty-rules" element={admin ? <DutyRules /> : <Navigate replace to="/duty" />} />
             <Route path="/placeholder" element={<KnowledgeBase />} />
             <Route path="/knowledge-item/:id" element={<KnowledgeItemView />} />
-            <Route path="/pre-drill" element={<PreDrill />} />
             {/* 兜底路由：地址不匹配时也给提示，避免整页空白看不出原因 */}
             <Route path="*" element={
               <div className="min-h-screen bg-gray-50 dark:bg-gray-900 flex flex-col items-center justify-center px-6">

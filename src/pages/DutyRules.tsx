@@ -364,6 +364,7 @@ const DutyRulesPage: React.FC = () => {
                     </label>
                     {([
                       ['班组顺序', rules.rotation.groupOrder, (value: string[]) => ({ groupOrder: value })],
+                      ['参与巡检分配的班组', rules.rotation.patrolGroups ?? [], (value: string[]) => ({ patrolGroups: value })],
                       ['白班值班长顺序', rules.rotation.leaders.white, (value: string[]) => ({ leaders: { ...rules.rotation.leaders, white: value } })],
                       ['夜班值班长顺序', rules.rotation.leaders.night, (value: string[]) => ({ leaders: { ...rules.rotation.leaders, night: value } })],
                       ['白班标签顺序', rules.rotation.posts.white, (value: string[]) => ({ posts: { ...rules.rotation.posts, white: value } })],
@@ -372,6 +373,7 @@ const DutyRulesPage: React.FC = () => {
                       <label key={label} className="block text-xs text-gray-500 dark:text-gray-400">
                         {label}
                         <input value={joinList(value)} className={`${inputClass} mt-1`}
+                          placeholder={label === '参与巡检分配的班组' ? '留空表示全部班组参与' : undefined}
                           onChange={(e) => patch(current => ({ ...current, rotation: { ...current.rotation, ...change(splitList(e.target.value)) } }))} />
                       </label>
                     ))}

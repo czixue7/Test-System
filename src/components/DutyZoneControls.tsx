@@ -173,46 +173,64 @@ export function ZoneLists({ rules, patch, addZone, updateZone, removeZone }: Pro
   const [editing, setEditing] = useState<string>();
   const { visible, expanded, toggle } = useZoneTree(rules.zones);
   const grid = useRef<HTMLDivElement>(null);
-  const [capacity, setCapacity] = useState(1);
+  const [layout, setLayout] = useState({ width: 0, available: 0, rowHeight: 34 });
   useLayoutEffect(() => {
-    const observer = new ResizeObserver(([entry]) => {
-      // 328px 最小列宽，16px 列间距。使用实际可用宽度，排除滚动条和内边距。
-      setCapacity(Math.max(1, Math.floor((entry.contentRect.width + 16) / 344)));
-    });
-    observer.observe(grid.current!);
+    const element = grid.current;
+    if (!element) return;
+    // 找到外层滚动容器，用它的剩余高度判断是否需要分栏。
+    let scroll: HTMLElement | null = element.parentElement;
+    while (scroll) {
+      const overflowY = getComputedStyle(scroll).overflowY;
+      if (overflowY === 'auto' || overflowY === 'scroll') break;
+      scroll = scroll.parentElement;
+    }
+    const measure = () => {
+      const row = element.querySelector('.zone-line') as HTMLElement | null;
+      const rowHeight = row?.getBoundingClientRect().height || 34;
+      const available = scroll
+        ? scroll.clientHeight - (element.getBoundingClientRect().top - scroll.getBoundingClientRect().top)
+        : Number.POSITIVE_INFINITY;
+      const width = element.clientWidth;
+      setLayout(prev => (
+        Math.abs(prev.width - width) < 1 && Math.abs(prev.available - available) < 1
+          && Math.abs(prev.rowHeight - rowHeight) < 0.5
+          ? prev
+          : { width, available, rowHeight }
+      ));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    if (scroll) observer.observe(scroll);
     return () => observer.disconnect();
-  }, []);
+  }, [visible.length, expanded]);
 
   const columns = useMemo(() => {
-    const result: { rows: typeof visible; path: string }[] = [];
+    // 宽度最多两栏；只有单栏高度超出可视区域时才分栏，下方空间充足时保持单栏。
+    const widthCapacity = Math.min(2, Math.max(1, Math.floor((layout.width + 24) / 352)));
+    const neededHeight = visible.length * layout.rowHeight;
+    const capacity = widthCapacity >= 2 && neededHeight > layout.available ? 2 : 1;
+    if (capacity < 2 || visible.length < 2) return [{ rows: visible, path: '' }];
+    // 左栏按可视高度尽量填满，超出部分整体放到右栏。
+    const maxRows = Math.max(1, Math.floor(layout.available / layout.rowHeight));
+    if (visible.length <= maxRows) return [{ rows: visible, path: '' }];
+    const left = visible.slice(0, maxRows);
+    const right = visible.slice(maxRows);
+    // 右栏从某个父级中间开始时，标出所属上级路径。
     const parents = new Map(visible.map(({ zone }) => [zone.id, zone]));
-    let start = 0;
-    for (let left = Math.min(capacity, visible.length); left > 0; left--) {
-      const target = Math.ceil((visible.length - start) / left);
-      let end = start + target;
-      if (left > 1) {
-        // 尽量从楼层或更高一级开始新列，单个大分支仍可跨列。
-        const margin = Math.floor(target / 5);
-        const limit = Math.min(visible.length - left + 1, end + margin);
-        const cost = (i: number) => visible[i].depth * 3 + Math.abs(i - start - target)
-          + (visible[i].depth > visible[i - 1].depth ? 4 : 0);
-        for (let i = end - margin; i <= limit; i++) {
-          if (cost(i) < cost(end)) end = i;
-        }
-      }
-      const path: string[] = [];
-      let parent = visible[start].zone.parentId;
-      while (parent && path.length < visible[start].depth) {
-        const zone = parents.get(parent);
-        if (!zone) break;
-        path.unshift(zone.name);
-        parent = zone.parentId;
-      }
-      result.push({ rows: visible.slice(start, end), path: path.join(' / ') });
-      start = end;
+    const path: string[] = [];
+    let parent = right[0].zone.parentId;
+    while (parent && path.length < right[0].depth) {
+      const zone = parents.get(parent);
+      if (!zone) break;
+      path.unshift(zone.name);
+      parent = zone.parentId;
     }
-    return result;
-  }, [capacity, visible]);
+    return [
+      { rows: left, path: '' },
+      { rows: right, path: path.join(' / ') },
+    ];
+  }, [layout, visible]);
 
   return <div className="zone-scroll">
     <div className="zone-columns" ref={grid} style={{ gridTemplateColumns: `repeat(${Math.max(1, columns.length)}, minmax(0, 1fr))` }}>

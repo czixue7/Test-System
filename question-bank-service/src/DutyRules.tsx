@@ -1,5 +1,6 @@
 import { ZoneLists, TagLibrary, ShiftTags } from "../../src/components/DutyZoneControls";
 import React, { useCallback, useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { deskGet, deskPut, deskPost } from "./deskApi";
 
 import { syncPatrolReferences, normalizeDutyRules, validateDraft, newDutyRuleId as newId,
@@ -9,6 +10,18 @@ import DutyPatrolPreview from "../../src/components/DutyPatrolPreview";
 
 type DutyItem = { name: string; filename: string; updatedAt?: number };
 type Loaded = { publishedRevision?: number; revision: number; rules: Rules };
+type RuleVersion = {
+  revision: number;
+  updatedAt?: number;
+  current?: boolean;
+  summary?: { zones?: number; white?: number; night?: number; drills?: number; roster?: number };
+};
+
+const formatVersionTime = (value?: number) => {
+  if (!value) return "";
+  const date = new Date(value * 1000);
+  return Number.isNaN(date.getTime()) ? "" : date.toLocaleString("zh-CN", { hour12: false });
+};
 
 const splitList = (value: string) => value ? value.split(/[,，、]/).map(item => item.trim()) : [];
 const joinList = (list?: string[]) => (list ?? []).join("、");
@@ -50,6 +63,11 @@ export default function DutyRules({ visible }: { visible: boolean }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const [versionsOpen, setVersionsOpen] = useState(false);
+  const [publishOpen, setPublishOpen] = useState(false);
+  const [versions, setVersions] = useState<RuleVersion[]>([]);
+  const [versionsBusy, setVersionsBusy] = useState(false);
+  const [versionsError, setVersionsError] = useState("");
 
   const loadCatalog = useCallback(async () => {
     try {
@@ -109,7 +127,7 @@ export default function DutyRules({ visible }: { visible: boolean }) {
   }, [active, busy, source, view]);
 
   const save = async (publish = false) => {
-    if (publish && (dirty || !revision || !window.confirm("发布已保存的草稿？客户端将获取新的巡检分配规则。"))) return;
+    if (publish && (dirty || !revision || !rules)) return;
     if (!rules || !active || busy) return;
     const invalid = validateDraft(rules);
     if (invalid) { setError(invalid); return; }
@@ -136,6 +154,57 @@ export default function DutyRules({ visible }: { visible: boolean }) {
     setRules(current => (current ? syncPatrolReferences(change(current), current) : current));
     setDirty(true);
     setMessage("");
+  };
+
+  useEffect(() => {
+    if (!versionsOpen && !publishOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      if (versionsOpen && !versionsBusy) setVersionsOpen(false);
+      if (publishOpen && !busy) setPublishOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [versionsOpen, publishOpen, versionsBusy, busy]);
+
+  const requestPublish = () => {
+    if (!rules || !active || busy || dirty || !revision || published === revision) return;
+    setPublishOpen(true);
+  };
+
+  const openVersions = async () => {
+    if (!active || busy) return;
+    setVersionsOpen(true);
+    setVersionsBusy(true);
+    setVersionsError("");
+    try {
+      const value = await deskGet<{ versions?: RuleVersion[] }>(`duty-rule-versions/${encodePath(active)}`);
+      setVersions(value.versions ?? []);
+    } catch (e) {
+      setVersions([]);
+      setVersionsError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setVersionsBusy(false);
+    }
+  };
+
+  const rollbackVersion = async (version: RuleVersion) => {
+    if (!active || versionsBusy) return;
+    const prompt = `撤回发布：把当前发布版本 r${published || "?"} 撤回为 r${version.revision}？\n当前草稿和未保存修改会同步恢复为该版本内容，客户端之后获取撤回后的规则。`;
+    if (!window.confirm(prompt)) return;
+    setVersionsBusy(true);
+    setVersionsError("");
+    try {
+      await deskPost(`duty-rule-versions/${encodePath(active)}`, { targetRevision: version.revision });
+      setVersionsOpen(false);
+      await loadRules(active);
+      setMessage(`已撤回到发布版本 r${version.revision}，当前草稿已同步恢复。`);
+      setError("");
+    } catch (e) {
+      setVersionsError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setVersionsBusy(false);
+    }
   };
 
 
@@ -179,6 +248,7 @@ export default function DutyRules({ visible }: { visible: boolean }) {
 
 
   return (
+    <>
     <section className="panel rules-panel">
       <div className="rules-toolbar">
             <label htmlFor="duty-rules-file">排班表</label>
@@ -189,7 +259,12 @@ export default function DutyRules({ visible }: { visible: boolean }) {
               }}>
               {duties.map(item => <option key={item.filename} value={item.filename}>{item.name} · {item.filename}</option>)}
             </select>
-        <small title="规则独立保存，不改动底表">{dirty ? "未保存" : revision ? (published === revision ? "已发布 r" : "草稿 r") + revision : "未保存规则"}</small>
+        <button type="button" className="quiet version-button" disabled={busy || !active}
+          aria-haspopup="dialog" aria-expanded={versionsOpen}
+          title={`规则独立保存，不改动底表；当前发布版本 ${published > 0 ? `r${published}` : "未发布"}，点击管理版本`}
+          onClick={() => void openVersions()}>
+          {published > 0 ? `已发布 r${published}` : "未发布"}
+        </button>
         <button className="quiet" disabled={busy} onClick={() => void loadCatalog()}>刷新排班表</button>
         <button className="quiet" disabled={busy || !active} onClick={() => { if (!dirty || window.confirm("放弃当前草稿并重新载入？")) void loadRules(active); }}>重新载入</button>
         <button className="quiet" disabled={busy || !active} onClick={() => {
@@ -197,7 +272,7 @@ export default function DutyRules({ visible }: { visible: boolean }) {
         }}>从底表识别</button>
         <button disabled={busy || !dirty || !rules} onClick={() => void save()}>保存草稿</button>
         <button className="primary" disabled={busy || dirty || !rules || !revision || published === revision}
-          onClick={() => void save(true)}>发布</button>
+          onClick={requestPublish}>发布</button>
       </div>
       {error && <p className="notice error">{error}</p>}
       {message && <p className="hint">{message}</p>}
@@ -311,6 +386,11 @@ export default function DutyRules({ visible }: { visible: boolean }) {
                     onChange={(e) => patch(current => ({ ...current, rotation: { ...current.rotation, groupOrder: splitList(e.target.value) } }))} />
                 </div>
                 <div className="field">
+                  <label htmlFor="rules-patrol-groups">参与巡检分配的班组</label>
+                  <input id="rules-patrol-groups" value={joinList(rules.rotation.patrolGroups)} placeholder="留空表示全部班组参与"
+                    onChange={(e) => patch(current => ({ ...current, rotation: { ...current.rotation, patrolGroups: splitList(e.target.value) } }))} />
+                </div>
+                <div className="field">
                   <label htmlFor="rules-leaders-white">白班值班长顺序</label>
                   <input id="rules-leaders-white" value={joinList(rules.rotation.leaders.white)}
                     onChange={(e) => patch(current => ({ ...current, rotation: { ...current.rotation, leaders: { ...current.rotation.leaders, white: splitList(e.target.value) } } }))} />
@@ -338,5 +418,91 @@ export default function DutyRules({ visible }: { visible: boolean }) {
         </>
       )}
     </section>
+    {versionsOpen && typeof document !== "undefined" && createPortal(
+      <div className="version-overlay" role="presentation"
+        onClick={() => { if (!versionsBusy) setVersionsOpen(false); }}>
+        <div className="version-dialog" role="dialog" aria-modal="true" aria-labelledby="duty-version-title"
+          onClick={event => event.stopPropagation()}>
+          <div className="version-head">
+            <div>
+              <h2 id="duty-version-title">发布版本管理</h2>
+              <p>{active || "未选择排班表"} · 规则独立保存，不改动底表</p>
+            </div>
+            <button type="button" className="quiet version-close" aria-label="关闭版本管理"
+              disabled={versionsBusy} onClick={() => setVersionsOpen(false)}>×</button>
+          </div>
+          <div className="version-body">
+            {versionsError && <p className="notice error">{versionsError}</p>}
+            {versionsBusy && versions.length === 0 ? <p className="hint">正在读取发布版本…</p>
+              : versions.length === 0 ? (
+                <p className="empty-small">还没有发布版本。发布草稿后，这里会保留历史发布版本，可在出现问题时撤回。</p>
+              ) : (
+                <ul className="version-list">
+                  {versions.map(version => (
+                    <li key={version.revision} className={`version-item${version.current ? " is-current" : ""}`}>
+                      <div className="version-info">
+                        <div className="version-line">
+                          <strong>r{version.revision}</strong>
+                          {version.current && <span className="version-badge">当前发布</span>}
+                          {version.updatedAt ? <small>{formatVersionTime(version.updatedAt)}</small> : null}
+                        </div>
+                        {version.summary && (
+                          <p className="version-summary">
+                            区域 {version.summary.zones ?? 0} · 白班标签 {version.summary.white ?? 0} · 夜班标签 {version.summary.night ?? 0}
+                            {" · "}演练 {version.summary.drills ?? 0} · 班组 {version.summary.roster ?? 0}
+                          </p>
+                        )}
+                      </div>
+                      {!version.current && (
+                        <button type="button" className="version-rollback" disabled={versionsBusy || busy}
+                          onClick={() => void rollbackVersion(version)}>撤回到此版本</button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            <p className="version-note">撤回会把当前发布版本切回所选版本，并把当前草稿恢复为该版本内容；所有历史发布版本都会保留，可再次撤回。</p>
+          </div>
+        </div>
+      </div>,
+      document.body,
+    )}
+    {publishOpen && typeof document !== "undefined" && createPortal(
+      <div className="version-overlay" role="presentation"
+        onClick={() => { if (!busy) setPublishOpen(false); }}>
+        <div className="version-dialog publish-confirm" role="dialog" aria-modal="true"
+          aria-labelledby="duty-publish-title" onClick={event => event.stopPropagation()}>
+          <div className="publish-confirm-head">
+            <span className="publish-confirm-icon" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M12 16V4" /><path d="m7 9 5-5 5 5" /><path d="M5 20h14" />
+              </svg>
+            </span>
+            <div>
+              <h2 id="duty-publish-title">确认发布新版本？</h2>
+              <p>发布后客户端将获取新的巡检分配规则，原发布版本会保留在版本历史中。</p>
+            </div>
+          </div>
+          <div className="publish-confirm-body">
+            <div className="publish-confirm-summary">
+              <div><span>排班表</span><strong>{active || "未选择"}</strong></div>
+              <div><span>本次发布版本</span><strong>r{revision}</strong></div>
+              <div><span>当前发布版本</span><strong>{published > 0 ? `r${published}` : "未发布"}</strong></div>
+              <div><span>发布后可撤回</span><strong>在版本管理中随时恢复旧版本</strong></div>
+            </div>
+          </div>
+          <div className="publish-confirm-actions">
+            <button type="button" className="quiet" disabled={busy} onClick={() => setPublishOpen(false)}>取消</button>
+            <button type="button" className="primary" disabled={busy}
+              onClick={() => { setPublishOpen(false); void save(true); }}>
+              {busy ? "正在发布…" : "确认发布"}
+            </button>
+          </div>
+        </div>
+      </div>,
+      document.body,
+    )}
+    </>
   );
 }

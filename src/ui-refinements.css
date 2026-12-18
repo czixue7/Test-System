@@ -3,13 +3,21 @@
 .duty-month-title { margin: 0; min-width: 0; color: #1e293b; font-size: 20px; line-height: 36px; font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .duty-month-actions, .duty-month-paging { display: flex; align-items: center; flex-shrink: 0; gap: 6px; }
 .duty-month-actions { gap: 10px; }
-.duty-month-today, .duty-month-arrow { display: inline-flex; align-items: center; justify-content: center; height: 36px; border: 1px solid #e2e8f0; cursor: pointer; transition: background-color 150ms ease, border-color 150ms ease; }
+.duty-month-today, .duty-month-arrow, .duty-month-toggle { display: inline-flex; align-items: center; justify-content: center; height: 36px; border: 1px solid #e2e8f0; cursor: pointer; transition: background-color 150ms ease, border-color 150ms ease; }
 .duty-month-today { gap: 5px; padding: 0 10px; border-color: #dbeafe; border-radius: 18px; background: #eff6ff; color: #2563eb; font-size: 12px; font-weight: 600; white-space: nowrap; }
 .duty-month-arrow { width: 36px; padding: 0; border-radius: 11px; background: #fff; color: #475569; }
-.duty-month-today:focus-visible, .duty-month-arrow:focus-visible { outline: 2px solid #3b82f6; outline-offset: 3px; }
+.duty-month-toggle { width: 96px; height: 11px; padding: 0; border: 0; border-radius: 0; background: transparent; color: #60a5fa; }
+/* 外框固定旋转 180° 只用于调整方向，不参与动画；仅内部小三角旋转。 */
+.duty-month-toggle svg { display: block; width: 100%; height: 100%; overflow: visible; transform: rotate(180deg); }
+.duty-month-toggle-wing { opacity: 0.32; transition: opacity 150ms ease; }
+.duty-month-toggle:hover .duty-month-toggle-wing { opacity: 0.5; }
+.duty-month-toggle-arrow { transform-box: fill-box; transform-origin: center; transform: rotate(180deg); transition: transform 200ms ease; }
+.duty-month-toggle[aria-expanded="true"] .duty-month-toggle-arrow { transform: rotate(0deg); }
+.duty-month-today:focus-visible, .duty-month-arrow:focus-visible, .duty-month-toggle:focus-visible { outline: 2px solid #3b82f6; outline-offset: 3px; border-radius: 6px; }
 .dark .duty-month-title { color: #f1f5f9; }
 .dark .duty-month-today { background: #23467a; border-color: #3b65a2; color: #dbeafe; }
 .dark .duty-month-arrow { background: #1e3154; border-color: #3b527c; color: #bfdbfe; }
+.dark .duty-month-toggle { color: #60a5fa; }
 .duty-weekdays > div { color: #64748b; }
 .duty-weekdays > div:first-child, .duty-weekdays > div:last-child { color: #e25473; }
 .dark .duty-weekdays > div { color: #a6b8d6; }
@@ -26,8 +34,10 @@
 @media (hover: hover) {
   .duty-month-today:hover { background: #dbeafe; }
   .duty-month-arrow:hover { background: #eff6ff; border-color: #93c5fd; }
+  .duty-month-toggle:hover { color: #3b82f6; }
   .dark .duty-month-today:hover { background: #2b5490; }
   .dark .duty-month-arrow:hover { background: #29446f; border-color: #60a5fa; }
+  .dark .duty-month-toggle:hover { color: #93c5fd; }
 }
 
 
@@ -37,11 +47,23 @@
 .dark .duty-detail-card { background-color: #17213c; border-color: #344b70; }
 
 
-/* 人员标签弹窗：姓名列定宽，标签列统一左对齐 */
-.duty-tag-person { display: grid; grid-template-columns: 4.5em minmax(0, 1fr); align-items: start; gap: 10px; padding: 8px 10px; border-radius: 10px; background: #f2f6fd; }
+/* 人员标签弹窗：姓名默认按三个字宽度对齐，超过三个字随名字自动加宽 */
+.duty-tag-person { display: grid; grid-template-columns: var(--duty-name-col, 3em) minmax(0, 1fr); align-items: start; gap: 10px; padding: 8px 10px; border-radius: 10px; background: #f2f6fd; }
 .dark .duty-tag-person { background: #1d2b45; }
-.duty-tag-person-name { font-size: 13px; font-weight: 600; line-height: 24px; color: #1e293b; white-space: nowrap; }
+.duty-tag-person-name { display: inline-flex; align-items: center; gap: 6px; width: var(--duty-name-col, 3em); min-width: 0; font-size: 13px; font-weight: 600; line-height: 24px; color: #1e293b; white-space: nowrap; }
+/* 巡检勾选与姓名融合：隐藏原生勾选框，用姓名胶囊的选中态表达是否巡检 */
+.duty-tag-person-name--toggle { position: relative; cursor: pointer; user-select: none; }
+.duty-tag-person-name--toggle.duty-tag-person-name--locked { cursor: default; }
+.duty-tag-person-name--toggle .duty-tag-patrol-check { position: absolute; width: 1px; height: 1px; margin: 0; opacity: 0; pointer-events: none; }
+.duty-tag-person-text { display: flex; align-items: center; justify-content: space-between; gap: 0; box-sizing: border-box; width: 100%; padding: 1px 8px; border: 1px solid transparent; border-radius: 999px; color: #64748b; transition: color 150ms ease, background-color 150ms ease, border-color 150ms ease; }
+.duty-tag-person-char { display: inline-block; }
+.duty-tag-person-name--toggle:not(.duty-tag-person-name--locked):hover .duty-tag-person-text { color: #2563eb; background: #e8f1ff; }
+.duty-tag-person-name--toggle .duty-tag-patrol-check:checked + .duty-tag-person-text { color: #1d4ed8; background: #dbeafe; border-color: #93c5fd; }
+.duty-tag-person-name--toggle .duty-tag-patrol-check:focus-visible + .duty-tag-person-text { outline: 2px solid #3b82f6; outline-offset: 2px; }
 .dark .duty-tag-person-name { color: #f1f5f9; }
+.dark .duty-tag-person-name--toggle .duty-tag-person-text { color: #94a3b8; }
+.dark .duty-tag-person-name--toggle:not(.duty-tag-person-name--locked):hover .duty-tag-person-text { color: #bfdbfe; background: #23467a; }
+.dark .duty-tag-person-name--toggle .duty-tag-patrol-check:checked + .duty-tag-person-text { color: #dbeafe; background: #23467a; border-color: #3b65a2; }
 .duty-tag-list { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }
 /* 标签宽度随文字自适应：过长的岗位名（如「(左)柴发+一层」）不再被省略号截断 */
 .duty-tag { display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center; min-width: 5.4em; max-width: 100%; min-height: 24px; padding: 2px 6px; border: 1px solid var(--duty-tag-neutral-border); border-radius: 6px; background: var(--duty-tag-neutral-bg); color: var(--duty-tag-neutral); font-size: 11px; line-height: 18px; text-align: center; white-space: normal; overflow-wrap: anywhere; }

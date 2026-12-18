@@ -74,9 +74,9 @@ try {
         $distDir = Join-Path $repo 'dist'
         $assetDir = Join-Path $android 'app/src/main/assets'
         if (!(Test-Path -LiteralPath (Join-Path $distDir 'index.html'))) { throw 'Frontend dist is missing index.html' }
-        foreach ($name in @('assets', 'banks')) {
-            $stale = Join-Path $assetDir $name
-            if (Test-Path -LiteralPath $stale) { Remove-Item -LiteralPath $stale -Recurse -Force }
+        if (Test-Path -LiteralPath $assetDir) {
+            # 清空旧前端产物，避免已移除的功能目录（如预演练资源）残留进 APK。
+            Get-ChildItem -LiteralPath $assetDir -Force | Where-Object { $_.Name -ne '.gitkeep' } | Remove-Item -Recurse -Force
         }
         New-Item -ItemType Directory -Path $assetDir -Force | Out-Null
         Copy-Item -Path (Join-Path $distDir '*') -Destination $assetDir -Recurse -Force

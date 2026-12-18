@@ -5,6 +5,7 @@ import { preserveSharedAnnotations, queueSharedAnnotations, rebaseDutyAfterRollb
 import { canonicalJson } from '../utils/dataSyncMerge';
 import { DUTY_PARSER_VERSION } from '../utils/dutyParsers/types';
 import { useToastStore } from '../components/Toast';
+import { useDutyLogStore } from './dutyLogStore';
 
 function generateId(): string {
   return Date.now().toString(36) + Math.random().toString(36).substr(2);
@@ -27,6 +28,7 @@ function applyDecisions(
     handled = true;
     const batch = next[index];
     const done = new Set([...decision.approved, ...decision.rejected]);
+    useDutyLogStore.getState().applyDecision(decision.approval, decision.approved, decision.rejected, decision.at);
     const changes = Object.fromEntries(
       Object.entries(batch.changes).filter(([key]) => !done.has(key)),
     );
@@ -62,6 +64,8 @@ interface DutyScheduleState {
   ) => void;
   /** 标记某批修改已提交管理员审核，后续轮询不再重发 */
   markSharedDutyApproval: (id: string, batchId: string, approvalId: string) => void;
+  /** 撤回尚未提交审核的本地修改：从待提交批次中移除指定变更 */
+  cancelPendingChange: (id: string, batchId: string, key: string) => void;
   /** 用最新待审列表清理已批复的批次：批复后不再出现在队列里的批次从待提交中移除 */
   syncSharedDutyApprovals: (id: string, filename: string, checkedIds: string[], activeIds: string[],
     adjusted?: Record<string, Record<string, DutyAnnotation>>,
@@ -77,6 +81,8 @@ interface DutyScheduleState {
     published: Pick<DutySchedule, 'drills' | 'roles'>
   ) => void;
   deleteDuty: (id: string) => void;
+  /** 恢复被删除的值班表（用于操作记录撤回删除） */
+  restoreDuty: (duty: DutySchedule) => void;
   getDuty: (id: string) => DutySchedule | undefined;
 }
 
@@ -201,12 +207,29 @@ export const useDutyScheduleStore = create<DutyScheduleState>()(
       markSharedDutyApproval: (id, batchId, approvalId) => {
         const duty = get().getDuty(id);
         if (!duty?.sourceFilename) return;
+        useDutyLogStore.getState().markSubmitted(batchId, approvalId);
         updateShared(id, duty.sourceFilename, (_d, shared) => {
           if (!shared) return shared;
           const pending = shared.pending.map((batch) =>
             batch.id === batchId ? { ...batch, submitted: approvalId } : batch,
           );
           return { ...shared, pending, error: undefined };
+        });
+      },
+
+      cancelPendingChange: (id, batchId, key) => {
+        const duty = get().getDuty(id);
+        if (!duty?.sourceFilename) return;
+        updateShared(id, duty.sourceFilename, (_d, shared) => {
+          if (!shared) return shared;
+          let changed = false;
+          const pending = shared.pending.flatMap(batch => {
+            if (batch.id !== batchId || batch.submitted || !(key in batch.changes)) return [batch];
+            changed = true;
+            const changes = Object.fromEntries(Object.entries(batch.changes).filter(([item]) => item !== key));
+            return Object.keys(changes).length ? [{ ...batch, changes }] : [];
+          });
+          return changed ? { ...shared, pending } : shared;
         });
       },
 
@@ -239,6 +262,15 @@ export const useDutyScheduleStore = create<DutyScheduleState>()(
           if (!rejected && rest.length !== pending.length) {
             useToastStore.getState().addToast('提交已移出待审列表，已同步审批状态', 'info', 5000);
           }
+          const logs = useDutyLogStore.getState();
+          for (const batch of shared.pending) {
+            if (!batch.submitted) continue;
+            const values = adjusted[batch.submitted];
+            if (values) logs.adjustBatch(batch.id, values);
+            if (settled.has(batch.submitted) && !rest.some(item => item.id === batch.id)) {
+              logs.markBatchSettled(batch.id, 'cancelled');
+            }
+          }
           return {
             ...shared,
             pending: rest,
@@ -268,6 +300,10 @@ export const useDutyScheduleStore = create<DutyScheduleState>()(
           const pending = finished && !batch!.conflict
             ? afterDecisions.filter((item) => item.id !== batch!.id)
             : afterDecisions;
+          if (finished && !batch!.conflict) {
+            // 非管理员提交返回 200 说明服务台已折叠（恢复原值或重复），记为已取消。
+            useDutyLogStore.getState().markBatchSettled(batch!.id, 'cancelled');
+          }
           const conflict = finished ? batch!.conflict : rollback ? false : shared.conflict;
           // 驳回后本地已无待审项，错误提示（如「已提交审核」）一并清掉，顶部不再常驻。
           const error = rejected ? undefined : shared.error;
@@ -327,6 +363,17 @@ export const useDutyScheduleStore = create<DutyScheduleState>()(
       deleteDuty: (id) => {
         set((state) => {
           const newDuties = state.duties.filter((d) => d.id !== id);
+          saveDuties(newDuties);
+          return { duties: newDuties };
+        });
+      },
+
+      restoreDuty: (duty) => {
+        set((state) => {
+          const exists = state.duties.some((d) => d.id === duty.id);
+          const newDuties = exists
+            ? state.duties.map((d) => (d.id === duty.id ? duty : d))
+            : [...state.duties, duty];
           saveDuties(newDuties);
           return { duties: newDuties };
         });

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import Modal from '../../components/Modal';
+import { useToast } from '../../hooks/useToast';
 import { dutyPostKind } from '../../utils/dutyRoleEdits';
 
 import { sortDutyTags, type DutyTagKind, type DutyTagPerson } from '../../utils/dutyTags';
@@ -23,11 +24,15 @@ interface DutyTagModalProps {
   onMoveTag?: (fromPerson: string, label: string, toPerson: string) => boolean;
   /** 修改某人的标签文字（仅当天）；返回 true 表示已写入。 */
   onRenameTag?: (person: string, label: string, nextLabel: string) => boolean;
+  /** 勾选需要巡检的人员后，按值班规则权重重新分配巡检标签；返回更新后的人员列表。 */
+  onAssignPatrol?: (checked: string[]) => DutyTagPerson[] | null;
+  /** 共享值班表且当前不是管理员：操作只提交管理员审核，更改后通过 toast 提示等待批准。 */
+  approvalRequired?: boolean;
 }
 
 // 班组卡片点击后的「按姓名分组标签」弹窗：同一人的巡检、做表、休息、跨组等标签集中展示。
 const DutyTagModal: React.FC<DutyTagModalProps> = ({
-  open, title, subtitle, persons, onClose, onMoveTag, onRenameTag,
+  open, title, subtitle, persons, onClose, onMoveTag, onRenameTag, onAssignPatrol, approvalRequired,
 }) => {
   // 关闭时父组件会立刻清空 persons，但 Modal 还有淡出动画，
   // 因此这里缓存最后一次打开时的内容，避免弹窗未消失内容先变空。
@@ -38,27 +43,66 @@ const DutyTagModal: React.FC<DutyTagModalProps> = ({
   const [hover, setHover] = useState<string | null>(null);
   const [editing, setEditing] = useState<{ person: string; label: string } | null>(null);
   const [draft, setDraft] = useState('');
-  const [notice, setNotice] = useState('');
+  const [checked, setChecked] = useState<Set<string>>(new Set());
+  const [editEnabled, setEditEnabled] = useState(false);
   const pressRef = useRef<{ person: string; tag: DutyTag; mode: 'hold' | 'drag' | null; timer: number } | null>(null);
+  const wasOpen = useRef(false);
+  const { showSuccess, showWarning } = useToast();
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) { wasOpen.current = false; return; }
+    const fresh = !wasOpen.current;
+    wasOpen.current = true;
     setCached({ title, subtitle, persons });
     setList(persons);
+    setChecked(new Set(persons.filter(person => person.tags.some(tag => tag.kind === 'patrol' && tag.label !== '辅助巡检') && !person.tags.some(tag => tag.kind === 'leader')).map(person => person.name)));
     setDrag(null);
     setGhost(null);
     setHover(null);
     setEditing(null);
-    setNotice('');
+    if (fresh) {
+      setEditEnabled(false);
+    }
   }, [open, title, subtitle, persons]);
 
   useEffect(() => () => {
     if (pressRef.current) window.clearTimeout(pressRef.current.timer);
   }, []);
 
-  const editable = !!onMoveTag || !!onRenameTag;
-  const canDrag = (tag: DutyTag) => !!onMoveTag && EDITABLE.includes(tag.kind);
-  const canRename = (tag: DutyTag) => !!onRenameTag && EDITABLE.includes(tag.kind);
+  const toggleEdit = () => {
+    setEditEnabled((prev) => {
+      if (prev) {
+        setEditing(null);
+        setDraft('');
+        setDrag(null);
+        setGhost(null);
+        setHover(null);
+      }
+      return !prev;
+    });
+  };
+
+  const canDrag = (tag: DutyTag) => editEnabled && !!onMoveTag && EDITABLE.includes(tag.kind);
+  const canRename = (tag: DutyTag) => editEnabled && !!onRenameTag && EDITABLE.includes(tag.kind);
+
+  const togglePatrol = (person: string, next: boolean) => {
+    if (!onAssignPatrol || !editEnabled) return;
+    const nextChecked = new Set(checked);
+    if (next) nextChecked.add(person); else nextChecked.delete(person);
+    const order = list.map(item => item.name).filter(name => nextChecked.has(name));
+    const updated = onAssignPatrol(order);
+    if (!updated) {
+      showWarning('未修改：当天没有可编辑的岗位划分');
+      return;
+    }
+    setChecked(nextChecked);
+    setList(updated);
+    showSuccess(approvalRequired
+      ? (next
+          ? `已提交管理员审核：把 ${person} 加入巡检，等待批准后生效`
+          : `已提交管理员审核：把 ${person} 移出巡检，等待批准后生效`)
+      : (next ? `已把 ${person} 加入巡检，按规则权重重新分配` : `已把 ${person} 移出巡检，按规则权重重新分配`));
+  };
 
   /** 指针位置落在哪个人的标签行上（跨行拖动时的落点判断）。 */
   const hitPerson = (x: number, y: number) => {
@@ -69,7 +113,7 @@ const DutyTagModal: React.FC<DutyTagModalProps> = ({
   const moveTag = (fromPerson: string, tag: DutyTag, toPerson: string) => {
     if (fromPerson === toPerson) return;
     if (!onMoveTag?.(fromPerson, tag.label, toPerson)) {
-      setNotice('未移动：对方已有同名标签，或当天没有可编辑的岗位划分');
+      showWarning('未移动：对方已有同名标签，或当天没有可编辑的岗位划分');
       return;
     }
     // 本地同步一份视图，避免依赖父组件快照而看不到即时结果。
@@ -82,7 +126,9 @@ const DutyTagModal: React.FC<DutyTagModalProps> = ({
       }
       return person;
     }));
-    setNotice(`已把「${tag.label}」移给 ${toPerson}`);
+    showSuccess(approvalRequired
+      ? `已提交管理员审核：把「${tag.label}」移给 ${toPerson}，等待批准后生效`
+      : `已把「${tag.label}」移给 ${toPerson}`);
   };
 
   const commitEdit = () => {
@@ -93,14 +139,16 @@ const DutyTagModal: React.FC<DutyTagModalProps> = ({
     setDraft('');
     if (!next || next === label) return;
     if (!onRenameTag?.(person, label, next)) {
-      setNotice('未修改：当天没有可编辑的岗位划分');
+      showWarning('未修改：当天没有可编辑的岗位划分');
       return;
     }
     const kind = dutyPostKind(next) as DutyTag['kind'];
     setList((prev) => prev.map((item) => (item.name === person
       ? { ...item, tags: item.tags.map((tag) => (tag.label === label ? { label: next, kind } : tag)) }
       : item)));
-    setNotice(`已把「${label}」改为「${next}」`);
+    showSuccess(approvalRequired
+      ? `已提交管理员审核：把「${label}」改为「${next}」，等待批准后生效`
+      : `已把「${label}」改为「${next}」`);
   };
 
   const startPress = (event: React.PointerEvent, person: string, tag: DutyTag) => {
@@ -174,18 +222,31 @@ const DutyTagModal: React.FC<DutyTagModalProps> = ({
         <div className="min-w-0">
           <h2 className="text-base font-semibold dark:text-white truncate">{view.title}</h2>
           {view.subtitle && <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">{view.subtitle}</p>}
-          {editable && (
-            <p className="text-[11px] text-gray-500 dark:text-gray-400 mt-0.5">拖动岗位标签可移给他人，长按标签可改文字</p>
-          )}
         </div>
-        <button onClick={onClose} aria-label="关闭人员标签" className="w-8 h-8 flex-shrink-0 flex items-center justify-center rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700 dark:text-gray-400">
-          <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
-        </button>
+        <div className="flex items-center gap-1 flex-shrink-0">
+          <button
+            type="button"
+            onClick={toggleEdit}
+            aria-pressed={editEnabled}
+            aria-label={editEnabled ? '退出编辑' : '开启编辑'}
+            title={editEnabled ? '退出编辑' : '开启编辑'}
+            className={`w-8 h-8 flex items-center justify-center rounded-lg transition-colors ${editEnabled
+              ? 'bg-blue-50 text-blue-600 dark:bg-blue-900/40 dark:text-blue-300'
+              : 'text-gray-500 hover:bg-gray-100 dark:text-gray-400 dark:hover:bg-gray-700'}`}
+          >
+            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" /></svg>
+          </button>
+          <button onClick={onClose} aria-label="关闭人员标签" className="w-8 h-8 flex-shrink-0 flex items-center justify-center rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700 dark:text-gray-400">
+            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
+          </button>
+        </div>
       </div>
-      <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-2">
-        {notice && (
-          <p role="status" className="text-xs text-blue-600 dark:text-blue-400">{notice}</p>
-        )}
+      <div
+        className="flex-1 min-h-0 overflow-y-auto p-4 space-y-2"
+        style={{
+          '--duty-name-col': `${Math.max(39 + (onAssignPatrol ? 18 : 0), ...view.persons.map(person => [...person.name].reduce((sum, ch) => sum + (ch.charCodeAt(0) > 255 ? 13 : 7.5), 0) + (onAssignPatrol ? 18 : 0)))}px`,
+        } as React.CSSProperties}
+      >
         {view.persons.length === 0 && <p className="text-center text-sm text-gray-500 dark:text-gray-400 py-6">当天暂无可显示的人员标签</p>}
         {view.persons.map((person) => {
           // 「当班」属于默认状态，不在弹窗里重复展示。
@@ -195,10 +256,28 @@ const DutyTagModal: React.FC<DutyTagModalProps> = ({
             <div
               key={person.name}
               data-tag-person={person.name}
-              className="duty-tag-person"
+              className={`duty-tag-person${onAssignPatrol ? ' duty-tag-person--patrol' : ''}`}
               style={isTarget ? { outline: '2px solid var(--day-accent, #3b82f6)', outlineOffset: 1 } : undefined}
             >
-              <span className="duty-tag-person-name">{person.name}</span>
+              {onAssignPatrol ? (
+                <label className={`duty-tag-person-name duty-tag-person-name--toggle${editEnabled ? '' : ' duty-tag-person-name--locked'}`}>
+                  <input
+                    type="checkbox"
+                    className="duty-tag-patrol-check"
+                    checked={checked.has(person.name)}
+                    disabled={!editEnabled}
+                    aria-label={`${person.name} 需要巡检`}
+                    onChange={(event) => togglePatrol(person.name, event.target.checked)}
+                  />
+                  <span className="duty-tag-person-text">
+                    {[...person.name].map((char, index) => (
+                      <span key={index} className="duty-tag-person-char">{char}</span>
+                    ))}
+                  </span>
+                </label>
+              ) : (
+                <span className="duty-tag-person-name">{person.name}</span>
+              )}
               {tags.length > 0 && (
                 <span className="duty-tag-list">
                   {tags.map((tag, index) => {
@@ -226,15 +305,15 @@ const DutyTagModal: React.FC<DutyTagModalProps> = ({
                       <span
                         key={`${tag.label}-${index}`}
                         className={`duty-tag duty-tag--${tag.kind}`}
-                        title={EDITABLE.includes(tag.kind) ? '拖动可移给他人，长按可改文字' : undefined}
-                        onPointerDown={(event) => startPress(event, person.name, tag)}
+                        title={canDrag(tag) || canRename(tag) ? '拖动可移给他人，长按可改文字' : undefined}
+                        onPointerDown={editEnabled ? (event) => startPress(event, person.name, tag) : undefined}
                         style={{
                           touchAction: canDrag(tag) || canRename(tag) ? 'none' : undefined,
                           cursor: canDrag(tag) ? 'grab' : undefined,
                           opacity: draggingThis ? 0.35 : 1,
                           transform: draggingThis ? 'scale(0.96)' : undefined,
                           transition: 'opacity 120ms ease, transform 120ms ease',
-                          userSelect: 'none',
+                          userSelect: editEnabled ? 'none' : undefined,
                         }}
                       >
                         {tag.label}
