@@ -1,6 +1,6 @@
 import DutyNavigation from '../components/DutyNavigation';
 import { DutyCalendarDay } from '../components/DutyCalendarDay';
-import { formatDate, calendarGroups, calendarDays, dutySections, dutyPeople, weeklyPlan } from '../utils/dutyCalendar';
+import { formatDate, calendarGroups, calendarDays, dutySections, dutyPeople, weeklyPlan, groupDrillsByBadge } from '../utils/dutyCalendar';
 import React, { useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useBackNavigation } from '../hooks/useBackNavigation';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -186,17 +186,13 @@ const DutySchedule: React.FC = () => {
     return `${now.getFullYear()}-12-31`;
   });
 
-  // 演练名称弹窗
-  // drillModalText 只作开关（非空=打开）；drillModalDisplay 缓存当前文案，
-  // 打开时同步写入、关闭时保留，这样退场动画期间文字不提前消失
-  const [drillModalText, setDrillModalText] = useState<string | null>(null);
-  const [drillModalDisplay, setDrillModalDisplay] = useState('');
-  const openDrillModal = (text: string) => {
-    setDrillModalDisplay(text);
-    setDrillModalText(text);
+  // 演练详情弹窗
+  const [drillModalItems, setDrillModalItems] = useState<DutyDrill[] | null>(null);
+  const openDrillModal = (items: DutyDrill[]) => {
+    setDrillModalItems(items);
   };
   const closeDrillModal = () => {
-    setDrillModalText(null);
+    setDrillModalItems(null);
   };
 
   // 长按日历格 → 操作面板（内容改写 / 人员交换 / 岗位改写）
@@ -1276,9 +1272,8 @@ const DutySchedule: React.FC = () => {
                       const g = sec.onDutyGroup;
                       const isNight = sec.shiftType === 'night';
                       const shiftLabel = isNight ? '夜班' : '白班';
-                      // 该班组当天对应的演练条目
-                      const drills = currentDuty?.drills?.filter(d => d.date === selectedDate && d.group === g) || [];
-                      const drillNames = drills.map(d => d.name);
+                      // 该班组当天对应的演练条目，同类标签分组显示
+                      const drills = groupDrillsByBadge(currentDuty?.drills?.filter(d => d.date === selectedDate && d.group === g) || []);
                       // 按日期、班组、白/夜班读取岗位表信息；同组白夜班各有一条时不会串用。
                       const role = findRole(selectedDate, g, sec.shiftType);
                       const persons = dutyPeople(sec, role, dutyRules);
@@ -1307,7 +1302,7 @@ const DutySchedule: React.FC = () => {
                           {drills.length > 0 && (
                             <div className="mb-2 space-y-1">
                               {drills.map((drill, i) => (
-                                <DrillMarquee key={i} text={drill.name} badge={drill.badge} onClick={() => { openDrillModal(drillNames.join('\n')); }} />
+                                <DrillMarquee key={i} text={drill.name} badge={drill.badge} onClick={() => { openDrillModal(drills); }} />
                               ))}
                             </div>
                           )}
@@ -1475,16 +1470,31 @@ const DutySchedule: React.FC = () => {
             </div>
       </Modal>
 
-      {/* 演练名称弹窗 */}
-      <Modal open={drillModalText !== null} onClose={closeDrillModal} zIndex={60} className="rounded-2xl p-5 w-full max-w-sm shadow-2xl">
+      {/* 演练详情弹窗 */}
+      <Modal open={drillModalItems !== null} onClose={closeDrillModal} zIndex={60} className="rounded-2xl p-5 w-full max-w-md shadow-2xl">
             <div className="flex items-center justify-between mb-3">
-              <h3 className="text-lg font-semibold dark:text-white">演练名称</h3>
+              <h3 className="text-lg font-semibold dark:text-white">演练详情</h3>
               <button onClick={closeDrillModal} className="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700 dark:text-gray-400">
                 <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
               </button>
             </div>
-            <div className="text-sm text-gray-700 dark:text-gray-200 whitespace-pre-wrap leading-relaxed break-words">
-              {drillModalDisplay}
+            <div className="space-y-3 max-h-[65vh] overflow-y-auto">
+              {(drillModalItems ?? []).map((drill, i) => (
+                <div key={i} className="rounded-xl border border-gray-100 bg-gray-50/70 p-3 dark:border-gray-700 dark:bg-gray-800/60">
+                  <div className="flex items-center gap-2 text-sm font-semibold text-gray-800 dark:text-gray-100">
+                    {drill.badge && (
+                      <span
+                        className="duty-drill-badge"
+                        style={{ color: drill.badge.color, borderColor: drill.badge.border, backgroundColor: drill.badge.background }}
+                      >{drill.badge.text}</span>
+                    )}
+                    <span className="break-words">{drill.name}</span>
+                  </div>
+                  {drill.scene && (
+                    <p className="mt-1.5 text-xs leading-relaxed text-gray-600 dark:text-gray-300 whitespace-pre-wrap break-words">{drill.scene}</p>
+                  )}
+                </div>
+              ))}
             </div>
       </Modal>
 

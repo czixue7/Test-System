@@ -234,6 +234,7 @@ export interface DutyDrill {
   group: string;  // 班组 A/B/C/D
   name: string;   // 演练名称
   badge?: DutyDrillBadge;
+  scene?: string; // 演练场景详细说明
 }
 
 // 年度演练计划中的一项：某一周要开展的演练（每周 1-2 项，不区分班组）

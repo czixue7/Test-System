@@ -80,6 +80,16 @@ export function calendarDays(showFullMonth: boolean, weekAnchor: string, viewYea
   return cells;
 }
 
+/** 同一天的演练按 badge.text 首次出现顺序分组，保证同类标签相邻显示。 */
+export function groupDrillsByBadge<T extends { badge?: { text: string } }>(drills: T[]): T[] {
+  const order: string[] = [];
+  for (const drill of drills) {
+    const key = drill.badge?.text ?? '';
+    if (!order.includes(key)) order.push(key);
+  }
+  return order.flatMap(key => drills.filter(drill => (drill.badge?.text ?? '') === key));
+}
+
 export function weeklyPlan(currentDuty: Pick<DutySchedule, 'drills'> & { weekDrills?: DutyRules['drills'] } | undefined, selectedDate: string | null) {
   const base = selectedDate ? new Date(`${selectedDate}T00:00:00`) : new Date();
   const dayNum = base.getDay() || 7;

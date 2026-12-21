@@ -101,7 +101,8 @@ function normalizeDrills(raw: JsonDutyScheduleData['drills'], defaultYear: numbe
     const name = String(d?.name ?? '').trim();
     if (!date || !name) return [];
     const badge = normalizeDrillBadge(d?.badge);
-    return [{ date, group: String(d?.group ?? '').trim(), name, ...(badge ? { badge } : {}) }];
+    const scene = String(d?.scene ?? '').trim();
+    return [{ date, group: String(d?.group ?? '').trim(), name, ...(badge ? { badge } : {}), ...(scene ? { scene } : {}) }];
   });
 }
 

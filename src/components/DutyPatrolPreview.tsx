@@ -4,7 +4,7 @@ import type { CSSProperties } from 'react';
 import type { DutyRoleAssignment, DutyRules, DutySchedule, DutyShift } from '../types';
 import { balancePatrol, publishedPatrolRole, whitePatrolRoles, whitePatrolRows } from '../utils/dutyRuleInference';
 import { aggregatePatrolTags } from '../utils/dutyRules';
-import { calendarDays, calendarGroups, dutyPeople, dutySections, formatDate, weeklyPlan } from '../utils/dutyCalendar';
+import { calendarDays, calendarGroups, dutyPeople, dutySections, formatDate, weeklyPlan, groupDrillsByBadge } from '../utils/dutyCalendar';
 import { dutyPostKind, normalizeRolePersonOrder, postLabel, roleShiftCategory, sortRolePosts } from '../utils/dutyRoleEdits';
 import { isRestShiftText } from '../utils/dutyParsers/shared';
 import { DutyHeading, DutyPersonChip } from './DutyPeople';
@@ -145,7 +145,7 @@ export default function DutyPatrolPreview({ rules, schedule, expanded }: {
     }
     const people = [...dutyPeople(sec, role, rules)].sort((a, b) =>
       (rank.get(a.name) ?? displayOrder.length) - (rank.get(b.name) ?? displayOrder.length));
-    const drills = schedule.drills?.filter(d => d.date === date && d.group === group);
+    const drills = groupDrillsByBadge(schedule.drills?.filter(d => d.date === date && d.group === group) ?? []);
     const zoneOf = (label: string) => rules.shifts[side].find(tag => tag.name === label)?.zoneId;
     // 弹窗与人员标签使用同一套楼层/分支汇总规则，避免弹窗显示叶子标签而计数按汇总标签计算。
     const previewPeople = people.map(person => ({
@@ -207,7 +207,7 @@ export default function DutyPatrolPreview({ rules, schedule, expanded }: {
                   style={{ color: d.badge.color, borderColor: d.badge.border, backgroundColor: d.badge.background }}
                 >{d.badge.text}</span>
               )}
-              <span>演练 · {d.name}</span>
+              <span title={d.scene}>演练 · {d.name}</span>
             </p>
           ))}
           <details className="patrol-breakdown">
