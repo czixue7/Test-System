@@ -77,6 +77,8 @@ try {
         if (Test-Path -LiteralPath $assetDir) {
             # 清空旧前端产物，避免已移除的功能目录（如预演练资源）残留进 APK。
             Get-ChildItem -LiteralPath $assetDir -Force | Where-Object { $_.Name -ne '.gitkeep' } | ForEach-Object { Remove-Item -LiteralPath $_.FullName -Recurse -Force }
+            $leftover = @(Get-ChildItem -LiteralPath $assetDir -Force | Where-Object { $_.Name -ne '.gitkeep' })
+            if ($leftover.Count -gt 0) { throw "Android 前端资源目录未能清空：$($leftover.Name -join ', ')" }
         }
         New-Item -ItemType Directory -Path $assetDir -Force | Out-Null
         Copy-Item -Path (Join-Path $distDir '*') -Destination $assetDir -Recurse -Force
