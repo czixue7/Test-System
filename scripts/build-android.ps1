@@ -76,7 +76,7 @@ try {
         if (!(Test-Path -LiteralPath (Join-Path $distDir 'index.html'))) { throw 'Frontend dist is missing index.html' }
         if (Test-Path -LiteralPath $assetDir) {
             # 清空旧前端产物，避免已移除的功能目录（如预演练资源）残留进 APK。
-            Get-ChildItem -LiteralPath $assetDir -Force | Where-Object { $_.Name -ne '.gitkeep' } | Remove-Item -Recurse -Force
+            Get-ChildItem -LiteralPath $assetDir -Force | Where-Object { $_.Name -ne '.gitkeep' } | ForEach-Object { Remove-Item -LiteralPath $_.FullName -Recurse -Force }
         }
         New-Item -ItemType Directory -Path $assetDir -Force | Out-Null
         Copy-Item -Path (Join-Path $distDir '*') -Destination $assetDir -Recurse -Force
