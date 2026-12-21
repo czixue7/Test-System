@@ -8,12 +8,25 @@ export const emptyDutyRules = (): DutyRules => ({
   shifts: { white: [], night: [] },
   drills: [],
   roster: [],
-  rotation: { anchorDate: '', groupOrder: [], leaders: { white: [], night: [] }, posts: { white: [], night: [] }, patrolGroups: [] },
+  rotation: { anchorDate: '', groupOrder: [], leaders: { white: [], night: [] }, posts: { white: [], night: [] }, assignees: { white: {}, night: {} }, patrolGroups: [] },
   updatedAt: 0,
 });
 
 export const newDutyRuleId = () =>
   `r${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+
+/** 单个标签名单：同一轮多人用 /（或分号）分组，组内姓名用顿号或逗号分隔。 */
+export function formatAssigneeList(list: string[] = []) {
+  return list.join(' / ');
+}
+
+export function parseAssigneeList(value: string) {
+  return value
+    .split(/[\/／;；]/)
+    .map(group => group.split(/[,，、]/).map(name => name.trim()).filter(Boolean))
+    .filter(group => group.length > 0)
+    .map(group => group.join('、'));
+}
 
 // 巡检分配默认按楼层顺序：柴发 → 一层 → 二层 → 三层 → 四层 → 五层 → 屋面，其余区域排在后面。
 const FLOOR_ORDER = ['柴发', '一层', '二层', '三层', '四层', '五层', '屋面'];
@@ -53,12 +66,20 @@ export function normalizeDutyRules(rules?: Partial<DutyRules> | null): DutyRules
       night: (rules.shifts?.night ?? []).map(tag => ({ ...tag })),
     },
     drills: (rules.drills ?? []).map(drill => ({ ...drill })),
-    roster: (rules.roster ?? []).map(group => ({ ...group, members: [...(group.members ?? [])] })),
+    roster: (rules.roster ?? []).map(group => ({
+      ...group,
+      leader: group.leader?.trim() || undefined,
+      members: [...(group.members ?? [])],
+    })),
     rotation: {
       anchorDate: rotation.anchorDate ?? '',
       groupOrder: [...(rotation.groupOrder ?? [])],
       leaders: { white: [...(rotation.leaders?.white ?? [])], night: [...(rotation.leaders?.night ?? [])] },
       posts: { white: [...(rotation.posts?.white ?? [])], night: [...(rotation.posts?.night ?? [])] },
+      assignees: {
+        white: Object.fromEntries(Object.entries(rotation.assignees?.white ?? {}).map(([name, list]) => [name, [...(list ?? [])]])),
+        night: Object.fromEntries(Object.entries(rotation.assignees?.night ?? {}).map(([name, list]) => [name, [...(list ?? [])]])),
+      },
       patrolGroups: [...(rotation.patrolGroups ?? [])],
     },
     updatedAt: rules.updatedAt ?? 0,
@@ -221,7 +242,17 @@ export function validateDraft(rules: DutyRules): string | undefined {
   }
   for (const group of rules.roster) {
     if ((group.group ?? '').length > 40) return `班组「${group.group}」名称超过 40 字`;
+    if ((group.leader ?? '').length > 256) return `班组「${group.group || '未命名'}」的值班长姓名超过 256 字`;
     if (group.members.some(name => name.length > 256)) return `班组「${group.group || '未命名'}」里有人名超过 256 字`;
+  }
+  for (const [shift, label] of [['white', '白班'], ['night', '夜班']] as const) {
+    const assignees = rules.rotation.assignees?.[shift] ?? {};
+    if (Object.keys(assignees).length > 256) return `${label}名单超过 256 项，请精简后再保存`;
+    for (const [name, list] of Object.entries(assignees)) {
+      if (!name.trim() || name.length > 200) return `${label}名单的标签名称应为 1 到 200 个字`;
+      if (list.length > 256) return `${label}「${name}」名单过长，请精简后再保存`;
+      if (list.some(item => !item.trim() || item.length > 256)) return `${label}「${name}」名单有空项或姓名超过 256 字`;
+    }
   }
   for (const list of [
     rules.rotation.groupOrder, rules.rotation.leaders.white, rules.rotation.leaders.night,
@@ -240,7 +271,17 @@ export function syncPatrolReferences(rules: DutyRules, previous: DutyRules = rul
   // 旧表的普通岗位只存在于班次中，按类型和名称合并一次，保留两班原有引用顺序和 ID。
   const tagLibrary = [...(rules.tagLibrary ?? [])];
   const ordinary = new Map(tagLibrary.map(tag => [tag.id, tag]));
-  const next = { ...rules, tagLibrary, shifts: { ...rules.shifts }, rotation: { ...rules.rotation, posts: { ...rules.rotation.posts } } };
+  const next = {
+    ...rules, tagLibrary, shifts: { ...rules.shifts },
+    rotation: {
+      ...rules.rotation,
+      posts: { ...rules.rotation.posts },
+      assignees: {
+        white: { ...rules.rotation.assignees?.white },
+        night: { ...rules.rotation.assignees?.night },
+      },
+    },
+  };
   for (const side of ['white', 'night'] as const) {
     const rename = new Map<string, string>();
     next.shifts[side] = rules.shifts[side].flatMap<DutyRuleTag>(tag => {
@@ -271,6 +312,13 @@ export function syncPatrolReferences(rules: DutyRules, previous: DutyRules = rul
         next.rotation.posts[side].push(tag.name);
       }
     }
+    const individual = new Set(next.shifts[side].filter(tag => tag.kind !== 'patrol').map(tag => tag.name));
+    const assignees: Record<string, string[]> = {};
+    for (const [name, list] of Object.entries(rules.rotation.assignees?.[side] ?? {})) {
+      const target = individual.has(name) ? name : rename.get(name);
+      if (target && individual.has(target)) assignees[target] = [...list];
+    }
+    next.rotation.assignees[side] = assignees;
   }
   return next;
 }

@@ -591,46 +591,97 @@ export function whitePatrolRows(rules: DutyRules, side: 'white' | 'night', membe
   return rows;
 }
 
-// 只替换自动巡检岗位。实际出勤优先，名单顺序用于解决同权重任务的分配顺序。
+function rotationRound(rules: DutyRules, date: string) {
+  const days = (Date.parse(date) - Date.parse(rules.rotation.anchorDate || date)) / 86400000;
+  return Number.isFinite(days) ? Math.max(0, Math.floor(days / Math.max(1, rules.rotation.groupOrder.length))) : 0;
+}
+
+// 单个非巡检标签（做表、保洁、休息、能耗表等）按 rotation.assignees 的名单顺序轮换。
+function assignedPosts(rules: DutyRules, side: 'white' | 'night', round: number, available: string[]) {
+  const lists = rules.rotation.assignees?.[side] ?? {};
+  const members = new Set(available.map(name => name.trim()).filter(Boolean));
+  const posts: DutyRoleAssignment['posts'] = [];
+  const names = new Set<string>();
+  for (const tag of rules.shifts[side]) {
+    if (tag.kind === 'patrol') continue;
+    const fraction = tag.name.match(/[（(]\s*(\d+)\s*[\/／]\s*(\d+)\s*[）)]\s*$/);
+    if (fraction) {
+      const index = Number(fraction[1]), total = Number(fraction[2]);
+      if (total > 1 && index >= 1 && index <= total && (round % total) + 1 !== index) continue;
+    }
+    const rounds = (lists[tag.name] ?? [])
+      .map(entry => entry.split(/[,，、]/).map(name => name.trim()).filter(Boolean))
+      .filter(group => group.length > 0);
+    if (!rounds.length) continue;
+    names.add(tag.name);
+    const selected = rounds[((round % rounds.length) + rounds.length) % rounds.length];
+    const people = selected.filter(name => !members.size || members.has(name));
+    for (const person of people) posts.push({ person, name: tag.name, kind: tag.kind });
+  }
+  return { posts, names };
+}
+
+// 只替换自动巡检岗位和已配置名单的单个标签。实际出勤优先，名单顺序用于解决同权重任务的分配顺序。
 export function publishedPatrolRole(rules: DutyRules, group: string, side: 'white' | 'night', date: string,
   present: string[] | undefined, original?: DutyRoleAssignment): DutyRoleAssignment | undefined {
-  // 只有配置了巡检分配班组的班组才参与自动巡检；未配置时保持全部班组参与。
-  const patrolGroups = rules.rotation.patrolGroups ?? [];
-  if (patrolGroups.length && !patrolGroups.includes(group)) return original;
-  // 该班次没有配置任何巡检区域标签时，保留原有岗位，避免把已有巡检标签清空。
-  if (!referencedLeaves(rules, side).length) return original;
   const roster = rules.roster.find(item => item.group === group);
   if (!roster || (rules.rotation.anchorDate && date < rules.rotation.anchorDate)) return original;
   const members = present ? roster.members.filter(person => present.includes(person)) : roster.members;
-  const leader = original?.leader?.trim();
+  const available = present ? [...members, ...present.filter(person => !members.includes(person))] : members;
+  const rosterLeader = roster.leader?.trim();
+  const leader = rosterLeader || original?.leader?.trim();
+  const round = rotationRound(rules, date);
+  const assignment = assignedPosts(rules, side, round, available);
+  const shiftType = side === 'night' ? 'night' : 'morning';
+  const preserved = (role: DutyRoleAssignment | undefined, mode: 'replace' | 'assist' | 'all') =>
+    (role?.posts ?? []).filter(post => {
+      if (!post.name) return true;
+      const label = postLabel(post.name);
+      if (assignment.names.has(label)) return false;
+      if (mode === 'all') return true;
+      if (mode === 'assist' && side === 'white' && label === '辅助巡检') return true;
+      return (post.kind ?? dutyPostKind(post.name)) !== 'patrol';
+    });
+  const onlyAssignments = (role?: DutyRoleAssignment): DutyRoleAssignment => ({
+    ...role, date, group, shiftType,
+    ...(leader ? { leader } : {}),
+    posts: [...preserved(role, 'all'), ...assignment.posts],
+  });
+  // 巡检分配只覆盖配置的班组；未参与的班组仍应用值班长和单个标签名单。
+  const patrolGroups = rules.rotation.patrolGroups ?? [];
+  if (patrolGroups.length && !patrolGroups.includes(group)) {
+    return original || assignment.posts.length || leader ? onlyAssignments(original) : original;
+  }
+  // 该班次没有配置任何巡检区域标签时，保留原有巡检岗位，只应用单个标签和值班长。
+  if (!referencedLeaves(rules, side).length) {
+    return original || assignment.posts.length || leader ? onlyAssignments(original) : original;
+  }
   // 值班长默认不参与自动巡检分配，保留其值班长及其他岗位。
-  const active = (present ? [...members, ...present.filter(person => !members.includes(person))] : members)
-    .filter(person => person !== leader);
-  if (!active.length) return original;
-  const days = (Date.parse(date) - Date.parse(rules.rotation.anchorDate || date)) / 86400000;
-  const round = Number.isFinite(days) ? Math.max(0, Math.floor(days / Math.max(1, rules.rotation.groupOrder.length))) : 0;
+  const active = available.filter(person => person !== leader);
+  if (!active.length) return original || assignment.posts.length || leader ? onlyAssignments(original) : original;
   if (side === 'white') {
     const whiteRoles = whitePatrolRoles(original);
     const mainActive = whiteRoles.main.filter(person => active.includes(person));
     const selected = mainActive.length ? mainActive : active.slice(0, 2);
     const rows = whitePatrolRows(rules, side, selected, round, mainActive, whiteRoles.assist);
-    const other = (original?.posts ?? []).filter(post =>
-      !post.name || postLabel(post.name) === '辅助巡检' || (post.kind ?? dutyPostKind(post.name)) !== 'patrol');
+    const other = preserved(original, 'assist');
     const posts = rows.flatMap(row => row.tags.map((name, i) => ({
       person: row.person, name, kind: 'patrol' as const, zoneId: row.zoneIds[i],
     })));
     return {
       ...original, date, group, shiftType: 'morning',
-      posts: [...other, ...posts],
+      ...(leader ? { leader } : {}),
+      posts: [...other, ...assignment.posts, ...posts],
     };
   }
   const rows = balancePatrol(rules, side, active, round);
-  const other = (original?.posts ?? []).filter(post => !post.name || (post.kind ?? dutyPostKind(post.name)) !== 'patrol');
+  const other = preserved(original, 'replace');
   const posts = rows.flatMap(row => row.tags.map((name, i) => ({
     person: row.person, name, kind: 'patrol' as const, zoneId: row.zoneIds[i],
   })));
   return {
     ...original, date, group, shiftType: side === 'night' ? 'night' : 'morning',
-    posts: [...other, ...posts],
+    ...(leader ? { leader } : {}),
+    posts: [...other, ...assignment.posts, ...posts],
   };
 }

@@ -77,14 +77,15 @@ const NO_BLUR: React.CSSProperties = { backdropFilter: 'none', WebkitBackdropFil
 
 
 // 只在实际溢出时滚动；两份等宽内容按精确像素距离循环，宽屏不显示重复副本。
-const DrillMarquee: React.FC<{ text: string; onClick: () => void }> = ({ text, onClick }) => {
+const DrillMarquee: React.FC<{ text: string; badge?: DutyDrill['badge']; onClick: () => void }> = ({ text, badge, onClick }) => {
   const ref = useRef<HTMLButtonElement>(null);
+  const viewportRef = useRef<HTMLSpanElement>(null);
   const textRef = useRef<HTMLSpanElement>(null);
   const [visible, setVisible] = useState(false);
   const [metrics, setMetrics] = useState({ overflow: false, distance: 0 });
 
   useEffect(() => {
-    const viewport = ref.current;
+    const viewport = viewportRef.current;
     const label = textRef.current;
     if (!viewport || !label) return;
     const measure = () => {
@@ -97,7 +98,7 @@ const DrillMarquee: React.FC<{ text: string; onClick: () => void }> = ({ text, o
     observer.observe(viewport);
     observer.observe(label);
     return () => observer.disconnect();
-  }, [text]);
+  }, [text, badge?.text]);
 
   useEffect(() => {
     const el = ref.current;
@@ -107,23 +108,32 @@ const DrillMarquee: React.FC<{ text: string; onClick: () => void }> = ({ text, o
     return () => io.disconnect();
   }, []);
 
+  const label = badge ? `${badge.text} ${text}` : text;
   return (
     <button
       type="button"
       ref={ref}
       className="duty-drill"
       onClick={onClick}
-      title={text}
-      aria-label={text}
+      title={label}
+      aria-label={label}
     >
-      <span className={`duty-drill-track ${metrics.overflow ? 'duty-drill-track--scroll' : ''}`}
-        style={{
-          '--duty-scroll-distance': `${metrics.distance}px`,
-          animationDuration: `${Math.max(8, metrics.distance / 28)}s`,
-          animationPlayState: visible ? 'running' : 'paused',
-        } as React.CSSProperties}>
-        <span className="duty-drill-copy"><span ref={textRef}>{text}</span></span>
-        {metrics.overflow && <span className="duty-drill-copy" aria-hidden="true">{text}</span>}
+      {badge && (
+        <span
+          className="duty-drill-badge"
+          style={{ color: badge.color, borderColor: badge.border, backgroundColor: badge.background }}
+        >{badge.text}</span>
+      )}
+      <span ref={viewportRef} className="duty-drill-viewport">
+        <span className={`duty-drill-track ${metrics.overflow ? 'duty-drill-track--scroll' : ''}`}
+          style={{
+            '--duty-scroll-distance': `${metrics.distance}px`,
+            animationDuration: `${Math.max(8, metrics.distance / 28)}s`,
+            animationPlayState: visible ? 'running' : 'paused',
+          } as React.CSSProperties}>
+          <span className="duty-drill-copy"><span ref={textRef}>{text}</span></span>
+          {metrics.overflow && <span className="duty-drill-copy" aria-hidden="true">{text}</span>}
+        </span>
       </span>
     </button>
   );
@@ -1266,7 +1276,7 @@ const DutySchedule: React.FC = () => {
                       const g = sec.onDutyGroup;
                       const isNight = sec.shiftType === 'night';
                       const shiftLabel = isNight ? '夜班' : '白班';
-                      // 该班组当天对应的演练名称
+                      // 该班组当天对应的演练条目
                       const drills = currentDuty?.drills?.filter(d => d.date === selectedDate && d.group === g) || [];
                       const drillNames = drills.map(d => d.name);
                       // 按日期、班组、白/夜班读取岗位表信息；同组白夜班各有一条时不会串用。
@@ -1294,10 +1304,10 @@ const DutySchedule: React.FC = () => {
                           className={`duty-detail-section duty-detail-section--${g || 'L'} p-3`}
                         >
                           <DutyHeading group={g} isNight={isNight} shiftLabel={shiftLabel} />
-                          {drillNames.length > 0 && (
+                          {drills.length > 0 && (
                             <div className="mb-2 space-y-1">
-                              {drillNames.map((name, i) => (
-                                <DrillMarquee key={i} text={name} onClick={() => { openDrillModal(drillNames.join('\n')); }} />
+                              {drills.map((drill, i) => (
+                                <DrillMarquee key={i} text={drill.name} badge={drill.badge} onClick={() => { openDrillModal(drillNames.join('\n')); }} />
                               ))}
                             </div>
                           )}

@@ -83,12 +83,25 @@ function normalizeRoles(raw: JsonDutyScheduleData['roles'], defaultYear: number)
   });
 }
 
+function normalizeDrillBadge(raw: unknown): DutyDrill['badge'] {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const value = raw as Record<string, unknown>;
+  const text = String(value.text ?? '').trim();
+  const color = String(value.color ?? '').trim();
+  const border = String(value.border ?? '').trim();
+  const background = String(value.background ?? '').trim();
+  const hex = /^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
+  if (!text || !hex.test(color) || !hex.test(border) || !hex.test(background)) return undefined;
+  return { text, color, border, background };
+}
+
 function normalizeDrills(raw: JsonDutyScheduleData['drills'], defaultYear: number): DutyDrill[] {
   return (Array.isArray(raw) ? raw : []).flatMap((d) => {
     const date = normalizeDutyDate(d?.date, defaultYear);
     const name = String(d?.name ?? '').trim();
     if (!date || !name) return [];
-    return [{ date, group: String(d?.group ?? '').trim(), name }];
+    const badge = normalizeDrillBadge(d?.badge);
+    return [{ date, group: String(d?.group ?? '').trim(), name, ...(badge ? { badge } : {}) }];
   });
 }
 

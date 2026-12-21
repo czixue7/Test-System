@@ -141,11 +141,19 @@ fn validate(rules: &Value) -> bool {
         return false;
     }
     if !items(&rules["roster"], 64).is_some_and(|groups| groups.iter().all(|group|
-        optional_text(&group["group"], 40) && string_list(&group["members"], 256)))
+        optional_text(&group["group"], 40) && optional_text(&group["leader"], 256)
+        && string_list(&group["members"], 256)))
     {
         return false;
     }
     let rotation = &rules["rotation"];
+    if !(rotation["assignees"].is_null() || (rotation["assignees"].is_object()
+        && ["white", "night"].iter().all(|side| rotation["assignees"][side].is_object()
+            && rotation["assignees"][side].as_object().is_some_and(|map| map.len() <= 256
+                && map.iter().all(|(name, list)| !name.trim().is_empty() && name.len() <= 200 && string_list(list, 256))))))
+    {
+        return false;
+    }
     rotation.is_object() && date_key(&rotation["anchorDate"])
         && string_list(&rotation["groupOrder"], 64)
         && (rotation["patrolGroups"].is_null() || string_list(&rotation["patrolGroups"], 64))

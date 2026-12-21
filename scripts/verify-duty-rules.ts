@@ -137,6 +137,22 @@ assert(patrol?.posts.every(post => post.person === '乙'));
 // 值班长默认不参与自动巡检分配。
 const withLeader = publishedPatrolRole(linked, 'A', 'white', '2026-01-01', ['甲', '乙'], schedule.roles![0]);
 assert.ok(withLeader?.posts.every(post => post.person === '乙'));
+// 班组名单中的值班长覆盖原岗位值班长；非巡检标签按名单顺序逐轮换人。
+const namedRules = normalizeDutyRules({
+  ...linked,
+  roster: linked.roster.map(group => group.group === 'A' ? { ...group, leader: '甲' } : group),
+  shifts: { ...linked.shifts, night: [...linked.shifts.night, { id: 'job', name: '做表', kind: 'report' }] },
+  rotation: {
+    ...linked.rotation,
+    assignees: { white: { '做表': ['乙'] }, night: { '做表': ['甲', '乙'] } },
+  },
+});
+assert.equal(validateDraft(namedRules), undefined);
+const namedDay1 = publishedPatrolRole(namedRules, 'A', 'night', '2026-01-01', ['甲', '乙'], linked.shifts.night.length ? schedule.roles![1] : undefined);
+assert.equal(namedDay1?.leader, '甲');
+assert.equal(namedDay1?.posts.find(post => post.name === '做表')?.person, '甲');
+assert.ok(namedDay1?.posts.filter(post => post.kind === 'patrol').every(post => post.person !== '甲'));
+assert.equal(publishedPatrolRole(namedRules, 'A', 'night', '2026-01-02', ['甲', '乙'])?.posts.find(post => post.name === '做表')?.person, '乙');
 assert.equal(balancePatrol(linked, 'white', ['甲'], 0)[0].weight, 5.5);
 linked.shifts.night = [];
 // 夜班没有配置巡检区域标签时保留原有岗位，不能把已有巡检标签清空。

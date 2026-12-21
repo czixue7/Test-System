@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import { deskGet, deskPut, deskPost } from "./deskApi";
 
 import { syncPatrolReferences, normalizeDutyRules, validateDraft, newDutyRuleId as newId,
+  formatAssigneeList, parseAssigneeList,
   type DutyRuleZone as Zone, type DutyRules as Rules } from "../../src/utils/dutyRules";
 import { inferDutyRules } from "../../src/utils/dutyRuleInference";
 import DutyPatrolPreview from "../../src/components/DutyPatrolPreview";
@@ -351,12 +352,14 @@ export default function DutyRules({ visible }: { visible: boolean }) {
               {view === "roster" && <>
               <div className="table-wrap" tabIndex={0}>
                 <table>
-                  <thead><tr><th>班组</th><th>人员（用顿号或逗号分隔）</th><th>操作</th></tr></thead>
+                  <thead><tr><th>班组</th><th>值班长</th><th>人员（用顿号或逗号分隔）</th><th>操作</th></tr></thead>
                   <tbody>
                     {rules.roster.map((group, index) => (
                       <tr key={index}>
                         <td><input value={group.group} aria-label="班组"
                           onChange={(e) => patch(current => ({ ...current, roster: current.roster.map((item, i) => i === index ? { ...item, group: e.target.value } : item) }))} /></td>
+                        <td><input value={group.leader ?? ""} aria-label="值班长" placeholder="值班长"
+                          onChange={(e) => patch(current => ({ ...current, roster: current.roster.map((item, i) => i === index ? { ...item, leader: e.target.value } : item) }))} /></td>
                         <td><input value={joinList(group.members)} aria-label="人员"
                           onChange={(e) => patch(current => ({ ...current, roster: current.roster.map((item, i) => i === index ? { ...item, members: splitList(e.target.value) } : item) }))} /></td>
                         <td className="actions">
@@ -373,7 +376,7 @@ export default function DutyRules({ visible }: { visible: boolean }) {
 
               </>}
               {view === "rotation" && <>
-              <p className="hint">每项一行由顿号或逗号分隔，按从左到右的顺序轮换。起始日期用于推算从哪一项开始。</p>
+              <p className="hint">每项一行由顿号或逗号分隔，按从左到右的顺序轮换。起始日期用于推算从哪一项开始。单个标签按填写的名单顺序逐轮换人，巡检区域仍按权重分配。</p>
               <div className="form-grid">
                 <div className="field">
                   <label htmlFor="rules-anchor">起始日期</label>
@@ -391,16 +394,6 @@ export default function DutyRules({ visible }: { visible: boolean }) {
                     onChange={(e) => patch(current => ({ ...current, rotation: { ...current.rotation, patrolGroups: splitList(e.target.value) } }))} />
                 </div>
                 <div className="field">
-                  <label htmlFor="rules-leaders-white">白班值班长顺序</label>
-                  <input id="rules-leaders-white" value={joinList(rules.rotation.leaders.white)}
-                    onChange={(e) => patch(current => ({ ...current, rotation: { ...current.rotation, leaders: { ...current.rotation.leaders, white: splitList(e.target.value) } } }))} />
-                </div>
-                <div className="field">
-                  <label htmlFor="rules-leaders-night">夜班值班长顺序</label>
-                  <input id="rules-leaders-night" value={joinList(rules.rotation.leaders.night)}
-                    onChange={(e) => patch(current => ({ ...current, rotation: { ...current.rotation, leaders: { ...current.rotation.leaders, night: splitList(e.target.value) } } }))} />
-                </div>
-                <div className="field">
                   <label htmlFor="rules-posts-white">白班标签顺序</label>
                   <input id="rules-posts-white" value={joinList(rules.rotation.posts.white)}
                     onChange={(e) => patch(current => ({ ...current, rotation: { ...current.rotation, posts: { ...current.rotation.posts, white: splitList(e.target.value) } } }))} />
@@ -410,6 +403,31 @@ export default function DutyRules({ visible }: { visible: boolean }) {
                   <input id="rules-posts-night" value={joinList(rules.rotation.posts.night)}
                     onChange={(e) => patch(current => ({ ...current, rotation: { ...current.rotation, posts: { ...current.rotation.posts, night: splitList(e.target.value) } } }))} />
                 </div>
+                {(["white", "night"] as const).map(side => {
+                  const order = rules.rotation.posts[side];
+                  const rank = (name: string) => order.includes(name) ? order.indexOf(name) : Number.MAX_SAFE_INTEGER;
+                  const tags = rules.shifts[side]
+                    .filter(tag => tag.kind !== "patrol")
+                    .sort((a, b) => rank(a.name) - rank(b.name));
+                  if (!tags.length) return null;
+                  const sideLabel = side === "white" ? "白班" : "夜班";
+                  return tags.map(tag => (
+                    <div className="field" key={`${side}-${tag.id}`}>
+                      <label htmlFor={`rules-assign-${side}-${tag.id}`}>{sideLabel} · {tag.name} 名单</label>
+                      <input id={`rules-assign-${side}-${tag.id}`}
+                        value={formatAssigneeList(rules.rotation.assignees?.[side]?.[tag.name] ?? [])}
+                        placeholder="按轮换顺序填写姓名；同一天多人用 / 分组，组内用顿号或逗号分隔"
+                        onChange={(e) => patch(current => {
+                          const assignees = {
+                            white: { ...(current.rotation.assignees?.white ?? {}) },
+                            night: { ...(current.rotation.assignees?.night ?? {}) },
+                          };
+                          assignees[side] = { ...assignees[side], [tag.name]: parseAssigneeList(e.target.value) };
+                          return { ...current, rotation: { ...current.rotation, assignees } };
+                        })} />
+                    </div>
+                  ));
+                })}
               </div>
               </>}
               </div>

@@ -74,8 +74,10 @@
 .duty-tag--rest { color: var(--duty-tag-rest); border-color: var(--duty-tag-rest-border); background: var(--duty-tag-rest-bg); }
 .duty-tag--cross, .duty-tag--swap { color: var(--duty-tag-cross); border-color: var(--duty-tag-cross-border); background: var(--duty-tag-cross-bg); }
 
-.duty-drill { display: block; width: 100%; overflow: hidden; padding: 0; border: 0; background: none; text-align: left; color: #253149; font: inherit; white-space: nowrap; }
+.duty-drill { display: flex; align-items: center; gap: 6px; width: 100%; overflow: hidden; padding: 0; border: 0; background: none; text-align: left; color: #253149; font: inherit; white-space: nowrap; }
 .dark .duty-drill { color: #e2e8f0; }
+.duty-drill-badge { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; min-width: 2.3em; height: 18px; padding: 0 4px; border: 1px solid; border-radius: 4px; font-size: 11px; line-height: 1; }
+.duty-drill-viewport { flex: 1 1 auto; min-width: 0; overflow: hidden; }
 .duty-drill-track { display: flex; width: max-content; }
 .duty-drill-copy { flex: 0 0 auto; }
 .duty-drill-copy > span { display: inline-block; }

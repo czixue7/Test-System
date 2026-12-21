@@ -1,6 +1,7 @@
 import SettingsSelect from '../components/SettingsSelect';
 import '../components/DataSourceSettings.css';
 import { cachedDraft, draftEvent, draftTarget, fetchDraft, storeDraft, syncDraft, type RuleDraft } from '../utils/dutyRuleSync';
+import { formatAssigneeList, parseAssigneeList } from '../utils/dutyRules';
 import { ZoneLists, TagLibrary, ShiftTags } from "../components/DutyZoneControls";
 import DutyPatrolPreview from '../components/DutyPatrolPreview';
 import { inferDutyRules, recognitionSummary } from '../utils/dutyRuleInference';
@@ -342,6 +343,8 @@ const DutyRulesPage: React.FC = () => {
                       <div key={index} className="flex items-center gap-2">
                         <input value={group.group} placeholder="班组" aria-label="班组" className={`${inputClass} w-20 shrink-0`}
                           onChange={(e) => patch(current => ({ ...current, roster: current.roster.map((item, i) => i === index ? { ...item, group: e.target.value } : item) }))} />
+                        <input value={group.leader ?? ''} placeholder="值班长" aria-label="值班长" className={`${inputClass} w-24 shrink-0`}
+                          onChange={(e) => patch(current => ({ ...current, roster: current.roster.map((item, i) => i === index ? { ...item, leader: e.target.value } : item) }))} />
                         <input value={joinList(group.members)} placeholder="人员，用顿号或逗号分隔" aria-label="人员" className={inputClass}
                           onChange={(e) => patch(current => ({ ...current, roster: current.roster.map((item, i) => i === index ? { ...item, members: splitList(e.target.value) } : item) }))} />
                         <button type="button" onClick={() => patch(current => ({ ...current, roster: current.roster.filter((_, i) => i !== index) }))}
@@ -355,7 +358,7 @@ const DutyRulesPage: React.FC = () => {
 
                 {view === 'rotation' && <section className="rounded-xl bg-white p-2 shadow-sm dark:bg-gray-800">
                   <h2 className="text-sm font-semibold text-gray-800 dark:text-gray-100">循环顺序</h2>
-                  <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">每项用顿号或逗号分隔，按从左到右的顺序轮换；起始日期用于推算从哪一项开始。</p>
+                  <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">每项用顿号或逗号分隔，按从左到右的顺序轮换；起始日期用于推算从哪一项开始。单个标签按填写的名单顺序逐轮换人，巡检区域仍按权重分配。</p>
                   <div className="mt-3 space-y-2">
                     <label className="block text-xs text-gray-500 dark:text-gray-400">
                       起始日期
@@ -365,8 +368,6 @@ const DutyRulesPage: React.FC = () => {
                     {([
                       ['班组顺序', rules.rotation.groupOrder, (value: string[]) => ({ groupOrder: value })],
                       ['参与巡检分配的班组', rules.rotation.patrolGroups ?? [], (value: string[]) => ({ patrolGroups: value })],
-                      ['白班值班长顺序', rules.rotation.leaders.white, (value: string[]) => ({ leaders: { ...rules.rotation.leaders, white: value } })],
-                      ['夜班值班长顺序', rules.rotation.leaders.night, (value: string[]) => ({ leaders: { ...rules.rotation.leaders, night: value } })],
                       ['白班标签顺序', rules.rotation.posts.white, (value: string[]) => ({ posts: { ...rules.rotation.posts, white: value } })],
                       ['夜班标签顺序', rules.rotation.posts.night, (value: string[]) => ({ posts: { ...rules.rotation.posts, night: value } })],
                     ] as const).map(([label, value, change]) => (
@@ -377,6 +378,39 @@ const DutyRulesPage: React.FC = () => {
                           onChange={(e) => patch(current => ({ ...current, rotation: { ...current.rotation, ...change(splitList(e.target.value)) } }))} />
                       </label>
                     ))}
+                    {(['white', 'night'] as const).map(side => {
+                      const order = rules.rotation.posts[side];
+                      const rank = (name: string) => order.includes(name) ? order.indexOf(name) : Number.MAX_SAFE_INTEGER;
+                      const tags = rules.shifts[side]
+                        .filter(tag => tag.kind !== 'patrol')
+                        .sort((a, b) => rank(a.name) - rank(b.name));
+                      if (!tags.length) return null;
+                      const sideLabel = side === 'white' ? '白班' : '夜班';
+                      return (
+                        <div key={side} className="space-y-2 border-t border-gray-100 pt-2 dark:border-gray-700">
+                          <p className="text-xs text-gray-500 dark:text-gray-400">{sideLabel}单个标签轮换名单</p>
+                          {tags.map(tag => (
+                            <label key={tag.id} className="block text-xs text-gray-500 dark:text-gray-400">
+                              {sideLabel} · {tag.name} 名单
+                              <input
+                                value={formatAssigneeList(rules.rotation.assignees?.[side]?.[tag.name] ?? [])}
+                                className={`${inputClass} mt-1`}
+                                placeholder="按轮换顺序填写姓名；同一天多人用 / 分组，组内用顿号或逗号分隔"
+                                aria-label={`${sideLabel}「${tag.name}」名单`}
+                                onChange={(e) => patch(current => {
+                                  const assignees = {
+                                    white: { ...(current.rotation.assignees?.white ?? {}) },
+                                    night: { ...(current.rotation.assignees?.night ?? {}) },
+                                  };
+                                  assignees[side] = { ...assignees[side], [tag.name]: parseAssigneeList(e.target.value) };
+                                  return { ...current, rotation: { ...current.rotation, assignees } };
+                                })}
+                              />
+                            </label>
+                          ))}
+                        </div>
+                      );
+                    })}
                   </div>
                 </section>}
                 </div>

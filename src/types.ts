@@ -220,11 +220,20 @@ export interface DutyShift {
   originDate?: string;   // 人员交换后记录该人员的交换来源日期（YYYY-MM-DD）：用于人员列表标明"换自哪天"
 }
 
-// 演练抽检计划中的一项：某日期某班组对应的演练名称
+// 演练前的小方块标签：文字与颜色由排班表 JSON 提供，软件只解析显示
+export interface DutyDrillBadge {
+  text: string;
+  color: string;
+  border: string;
+  background: string;
+}
+
+// 演练计划中的一项：某日期某班组对应的演练名称
 export interface DutyDrill {
   date: string;   // YYYY-MM-DD
   group: string;  // 班组 A/B/C/D
   name: string;   // 演练名称
+  badge?: DutyDrillBadge;
 }
 
 // 年度演练计划中的一项：某一周要开展的演练（每周 1-2 项，不区分班组）
@@ -366,6 +375,7 @@ export interface DutyRuleDrill {
 /** 某班组的固定人员名单。 */
 export interface DutyRuleRoster {
   group: string;
+  leader?: string;
   members: string[];
 }
 
@@ -375,6 +385,8 @@ export interface DutyRuleRotation {
   groupOrder: string[];
   leaders: { white: string[]; night: string[] };
   posts: { white: string[]; night: string[] };
+  /** 单个非巡检标签的轮换名单：标签名 → 按顺序轮换的人员名单 */
+  assignees?: { white: Record<string, string[]>; night: Record<string, string[]> };
   /** 参与自动巡检区域分配的班组；留空表示全部班组参与。 */
   patrolGroups?: string[];
 }
