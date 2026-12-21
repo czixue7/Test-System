@@ -254,3 +254,5 @@
 .duty-preview .preview-date { justify-content: space-between; margin-top: 14px; }
 .duty-preview .patrol-breakdown { margin-top: 10px; font-size: 12px; line-height: 1.7; }
 .duty-preview .patrol-breakdown p { margin: 4px 0; overflow-wrap: anywhere; }
+.duty-preview .duty-preview-drill { display: flex; align-items: center; gap: 6px; margin: 4px 0; overflow-wrap: anywhere; }
+.duty-preview .duty-preview-drill-badge { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; min-width: 2.3em; height: 18px; padding: 0 4px; border: 1px solid; border-radius: 4px; font-size: 11px; line-height: 1; white-space: nowrap; }

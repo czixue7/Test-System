@@ -199,7 +199,17 @@ export default function DutyPatrolPreview({ rules, schedule, expanded }: {
           >
             {people.map(person => <DutyPersonChip key={person.name} person={person} rules={rules} side={side} />)}
           </div>
-          {drills?.map((d, i) => <p key={i}>演练 · {d.name}</p>)}
+          {drills?.map((d, i) => (
+            <p key={i} className="duty-preview-drill">
+              {d.badge && (
+                <span
+                  className="duty-preview-drill-badge"
+                  style={{ color: d.badge.color, borderColor: d.badge.border, backgroundColor: d.badge.background }}
+                >{d.badge.text}</span>
+              )}
+              <span>演练 · {d.name}</span>
+            </p>
+          ))}
           <details className="patrol-breakdown">
             <summary>查看个人权重与全部标签</summary>
             {people.map(person => {
