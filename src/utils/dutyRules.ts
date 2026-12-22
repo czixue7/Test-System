@@ -34,9 +34,11 @@ const FLOOR_RANK = new Map(FLOOR_ORDER.map((name, index) => [name, index === FLO
 const CHINESE_FLOOR: Record<string, number> = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10 };
 
 export function floorRank(name: string): number | undefined {
-  const known = FLOOR_RANK.get(name);
+  // 仅识别「整层」展示前缀；(左)/(右) 是楼层下的分支，不参与楼层层级判定。
+  const label = name.trim().replace(/^[(（]整层[)）]\s*/, '');
+  const known = FLOOR_RANK.get(label);
   if (known !== undefined) return known;
-  const match = /^(\d+|[一二三四五六七八九十])层$/.exec(name.trim());
+  const match = /^(\d+|[一二三四五六七八九十])层$/.exec(label);
   if (!match) return undefined;
   const value = /^\d+$/.test(match[1]) ? Number(match[1]) : CHINESE_FLOOR[match[1]];
   return value > 0 && value < 100 ? value : undefined;

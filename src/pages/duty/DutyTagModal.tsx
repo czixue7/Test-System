@@ -87,6 +87,10 @@ const DutyTagModal: React.FC<DutyTagModalProps> = ({
 
   const togglePatrol = (person: string, next: boolean) => {
     if (!onAssignPatrol || !editEnabled) return;
+    if (list.find(item => item.name === person)?.tags.some(tag => tag.kind === 'leader')) {
+      showWarning('值班长不参与自动巡检分配');
+      return;
+    }
     const nextChecked = new Set(checked);
     if (next) nextChecked.add(person); else nextChecked.delete(person);
     const order = list.map(item => item.name).filter(name => nextChecked.has(name));
@@ -252,6 +256,7 @@ const DutyTagModal: React.FC<DutyTagModalProps> = ({
           // 「当班」属于默认状态，不在弹窗里重复展示。
           const tags = sortDutyTags(person.tags.filter((tag) => tag.kind !== 'on'));
           const isTarget = hover === person.name && drag?.person !== person.name;
+          const isLeader = person.tags.some((tag) => tag.kind === 'leader');
           return (
             <div
               key={person.name}
@@ -260,21 +265,31 @@ const DutyTagModal: React.FC<DutyTagModalProps> = ({
               style={isTarget ? { outline: '2px solid var(--day-accent, #3b82f6)', outlineOffset: 1 } : undefined}
             >
               {onAssignPatrol ? (
-                <label className={`duty-tag-person-name duty-tag-person-name--toggle${editEnabled ? '' : ' duty-tag-person-name--locked'}`}>
-                  <input
-                    type="checkbox"
-                    className="duty-tag-patrol-check"
-                    checked={checked.has(person.name)}
-                    disabled={!editEnabled}
-                    aria-label={`${person.name} 需要巡检`}
-                    onChange={(event) => togglePatrol(person.name, event.target.checked)}
-                  />
-                  <span className="duty-tag-person-text">
-                    {[...person.name].map((char, index) => (
-                      <span key={index} className="duty-tag-person-char">{char}</span>
-                    ))}
+                isLeader ? (
+                  <span className="duty-tag-person-name duty-tag-person-name--toggle duty-tag-person-name--locked" title="值班长不参与自动巡检分配">
+                    <span className="duty-tag-person-text">
+                      {[...person.name].map((char, index) => (
+                        <span key={index} className="duty-tag-person-char">{char}</span>
+                      ))}
+                    </span>
                   </span>
-                </label>
+                ) : (
+                  <label className={`duty-tag-person-name duty-tag-person-name--toggle${editEnabled ? '' : ' duty-tag-person-name--locked'}`}>
+                    <input
+                      type="checkbox"
+                      className="duty-tag-patrol-check"
+                      checked={checked.has(person.name)}
+                      disabled={!editEnabled}
+                      aria-label={`${person.name} 需要巡检`}
+                      onChange={(event) => togglePatrol(person.name, event.target.checked)}
+                    />
+                    <span className="duty-tag-person-text">
+                      {[...person.name].map((char, index) => (
+                        <span key={index} className="duty-tag-person-char">{char}</span>
+                      ))}
+                    </span>
+                  </label>
+                )
               ) : (
                 <span className="duty-tag-person-name">{person.name}</span>
               )}

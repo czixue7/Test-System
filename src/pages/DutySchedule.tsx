@@ -367,6 +367,8 @@ const DutySchedule: React.FC = () => {
     const { date, group, category } = tagModal;
     const target = findRole(date, group, category);
     if (!target) return null;
+    const leader = target.leader?.trim();
+    const checkedNames = checked.filter((name, index) => name.trim() !== leader && checked.indexOf(name) === index);
     const days = (Date.parse(date) - Date.parse(dutyRules.rotation.anchorDate || date)) / 86400000;
     const round = Number.isFinite(days) ? Math.max(0, Math.floor(days / Math.max(1, dutyRules.rotation.groupOrder.length))) : 0;
     const previousPatrolPosts = target.posts.filter(post =>
@@ -379,12 +381,12 @@ const DutySchedule: React.FC = () => {
       ?? (sourceMatches.length === 1 ? sourceMatches[0] : undefined);
     const whiteRoles = category === 'white' ? whitePatrolRoles(sourceRole ?? target) : { main: [], assist: [] };
     const rows = category === 'white'
-      ? whitePatrolRows(dutyRules, category, checked, round, whiteRoles.main, whiteRoles.assist)
-      : balancePatrol(dutyRules, category, checked, round, previousPatrolPosts);
+      ? whitePatrolRows(dutyRules, category, checkedNames, round, whiteRoles.main, whiteRoles.assist)
+      : balancePatrol(dutyRules, category, checkedNames, round, previousPatrolPosts);
     const assigned = new Map(rows.map(row => [row.person, row.tags.map((name, i) => ({ name, zoneId: row.zoneIds[i] }))]));
     const posts: DutyRoleAssignment['posts'] = target.posts.filter(post =>
       post.name && ((post.kind ?? dutyPostKind(post.name)) !== 'patrol' || postLabel(post.name) === '辅助巡检'));
-    for (const person of checked) {
+    for (const person of checkedNames) {
       for (const tag of assigned.get(person) ?? []) {
         posts.push({ person, name: tag.name, kind: 'patrol', zoneId: tag.zoneId });
       }
@@ -393,7 +395,7 @@ const DutySchedule: React.FC = () => {
     const kept = new Set(posts.map(post => post.person.trim()));
     for (const post of target.posts) {
       const person = post.person.trim();
-      if (!person || kept.has(person) || checked.includes(person) || target.leader?.trim() === person) continue;
+      if (!person || kept.has(person) || checkedNames.includes(person) || leader === person) continue;
       posts.push({ person, name: '' });
       kept.add(person);
     }
@@ -405,7 +407,7 @@ const DutySchedule: React.FC = () => {
     if (!roles.includes(next)) roles.push(next);
     const updates = { roles };
     updateDuty(currentDuty.id, updates, currentDuty);
-    logEdit('patrol', '巡检勾选', `${date} ${group || '长白班'} ${category === 'night' ? '夜班' : '白班'}：巡检人员 ${checked.join('、') || '（无）'}`, currentDuty, updates);
+    logEdit('patrol', '巡检勾选', `${date} ${group || '长白班'} ${category === 'night' ? '夜班' : '白班'}：巡检人员 ${checkedNames.join('、') || '（无）'}`, currentDuty, updates);
     const section = selectedSections.find(s => s.onDutyGroup === group && s.shiftType === category);
     return section ? aggregateModalPersons(dutyPeople(section, next, dutyRules), dutyRules, category) : null;
   };

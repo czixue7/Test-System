@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import type { CSSProperties } from 'react';
 import type { DutyRoleAssignment, DutyRules, DutySchedule, DutyShift } from '../types';
 import { balancePatrol, publishedPatrolRole, whitePatrolRoles, whitePatrolRows } from '../utils/dutyRuleInference';
-import { aggregatePatrolTags } from '../utils/dutyRules';
+import { aggregatePatrolTags, referencedLeaves } from '../utils/dutyRules';
 import { calendarDays, calendarGroups, dutyPeople, dutySections, formatDate, weeklyPlan, groupDrillsByBadge } from '../utils/dutyCalendar';
 import { dutyPostKind, normalizeRolePersonOrder, postLabel, roleShiftCategory, sortRolePosts } from '../utils/dutyRoleEdits';
 import { isRestShiftText } from '../utils/dutyParsers/shared';
@@ -87,6 +87,12 @@ export default function DutyPatrolPreview({ rules, schedule, expanded }: {
     const manual = schedule.localDutyEdits?.[key] || shared?.snapshot?.entries[key]
       || shared?.pending.some(batch => batch.changes[key]);
     const baseRole = manual ? original : publishedPatrolRole(rules, group, side, date, present, original);
+    const leaderName = baseRole?.leader?.trim() ?? '';
+    const patrolGroups = rules.rotation.patrolGroups ?? [];
+    // 与 publishedPatrolRole 一致：值班长不参与自动巡检，未列入巡检分配的班组也不改派巡检。
+    const patrolEligible = (!patrolGroups.length || patrolGroups.includes(group))
+      && referencedLeaves(rules, side).length > 0;
+    const canTogglePatrol = (name: string) => patrolEligible && name !== leaderName;
     const basePeople = dutyPeople(sec, baseRole, rules);
     const whiteRoles = side === 'white' ? whitePatrolRoles(original ?? baseRole) : { main: [], assist: [] };
     const displayOrder = basePeople.map(person => person.name);
@@ -109,6 +115,7 @@ export default function DutyPatrolPreview({ rules, schedule, expanded }: {
       post.zoneId && (post.kind ?? dutyPostKind(post.name)) === 'patrol');
     const currentPatrolPosts = storedPlan?.patrolPosts ?? basePatrolPosts;
     const togglePatrol = (name: string) => {
+      if (!canTogglePatrol(name)) return;
       const next = selectedNames.includes(name)
         ? selectedNames.filter(item => item !== name)
         : [...selectedNames, name];
@@ -153,7 +160,7 @@ export default function DutyPatrolPreview({ rules, schedule, expanded }: {
       weight: Number(person.tags.reduce((sum, tag) => sum + (weights.get(tag.zoneId ?? '') ?? 0), 0).toFixed(6)),
       tags: sortDutyTags(aggregatePatrolTags(person.tags.filter(tag => tag.kind !== 'on'), rules.zones, zoneOf)),
     }));
-    return { section: sec, group, side, selectionKey, selectionOrder, people, previewPeople, selectedNames, drills, togglePatrol };
+    return { section: sec, group, side, selectionKey, selectionOrder, people, previewPeople, selectedNames, drills, togglePatrol, leaderName, patrolEligible, canTogglePatrol };
   });
   const activeView = tagKey ? sectionViews.find(view => view.selectionKey === tagKey) : undefined;
 
@@ -233,7 +240,7 @@ export default function DutyPatrolPreview({ rules, schedule, expanded }: {
             <div className="duty-tag-preview-head">
               <div>
                 <h2 id="duty-tag-preview-title">{`${activeView.group ? `${activeView.group} 班组` : '长白班'} · ${activeView.side === 'night' ? '夜班' : '白班'}`}</h2>
-                <p>{date} · 点击姓名切换是否参与巡检</p>
+                <p>{date} · {activeView.patrolEligible ? '点击姓名切换是否参与巡检' : '当前班组不参与自动巡检分配'}</p>
               </div>
               <button type="button" className="duty-tag-preview-close" aria-label="关闭人员标签" onClick={() => setTagKey(null)}>
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M6 18L18 6M6 6l12 12" /></svg>
@@ -249,19 +256,28 @@ export default function DutyPatrolPreview({ rules, schedule, expanded }: {
               {activeView.previewPeople.map(person => {
                 const tags = sortDutyTags(person.tags.filter(tag => tag.kind !== 'on'));
                 const checked = activeView.selectedNames.includes(person.name);
+                const toggleable = activeView.canTogglePatrol(person.name);
                 return (
                   <div key={person.name} className="duty-tag-person">
-                    <button
-                      type="button"
-                      className="duty-tag-person-name duty-tag-person-name--toggle"
-                      aria-pressed={checked}
-                      title={checked ? `点击把 ${person.name} 移出巡检` : `点击把 ${person.name} 加入巡检`}
-                      onClick={() => activeView.togglePatrol(person.name)}
-                    >
-                      {[...person.name].map((char, index) => (
-                        <span key={index} className="duty-tag-person-char">{char}</span>
-                      ))}
-                    </button>
+                    {toggleable ? (
+                      <button
+                        type="button"
+                        className="duty-tag-person-name duty-tag-person-name--toggle"
+                        aria-pressed={checked}
+                        title={checked ? `点击把 ${person.name} 移出巡检` : `点击把 ${person.name} 加入巡检`}
+                        onClick={() => activeView.togglePatrol(person.name)}
+                      >
+                        {[...person.name].map((char, index) => (
+                          <span key={index} className="duty-tag-person-char">{char}</span>
+                        ))}
+                      </button>
+                    ) : (
+                      <span className="duty-tag-person-name" title={person.name === activeView.leaderName ? '值班长不参与自动巡检分配' : '当前班组不参与自动巡检分配'}>
+                        {[...person.name].map((char, index) => (
+                          <span key={index} className="duty-tag-person-char">{char}</span>
+                        ))}
+                      </span>
+                    )}
                     <span className="duty-tag-person-weight" title={`权重 ${person.weight}`}>权重 {person.weight}</span>
                     {tags.length > 0 && (
                       <span className="duty-tag-list">
