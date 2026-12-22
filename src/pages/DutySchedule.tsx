@@ -519,6 +519,9 @@ const DutySchedule: React.FC = () => {
     (source) => source.enabled && source.kind === 'service' && source.url === rulesReference?.base,
   ));
   const rulesAccount = useDataSourceStore((state) => state.account?.token);
+  const rulesServiceKey = useDataSourceStore((state) => state.sources
+    .filter((source) => source.enabled && source.kind === 'service')
+    .map((source) => `${source.id}|${source.url}|${source.token}`).join('~'));
   // 管理页改完规则后返回本页时重取一次，否则聚合会一直停在旧规则。
   const [rulesTick, setRulesTick] = useState(0);
   useEffect(() => {
@@ -528,17 +531,43 @@ const DutySchedule: React.FC = () => {
     return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', refresh); };
   }, []);
   useEffect(() => {
-    if (!rulesReference || !rulesService || !ruleKey) { setRuleSnapshot(undefined); return; }
+    if (!rulesReference || !ruleKey || !rulesServiceKey) { setRuleSnapshot(undefined); return; }
     let active = true;
-    void sourceRequest<{ rules?: Partial<DutyRules>; published?: boolean }>(`api/v1/duty-rules/${rulesReference.resource}`, {
-      base: rulesService.url, token: rulesService.token, account: rulesAccount,
-    }).then(({ data }) => {
-      if (active) setRuleSnapshot({ key: ruleKey, rules: normalizeDutyRules(data?.rules), published: data?.published === true });
-    }).catch(() => {
-      // 短暂断网时保留这张表最近一次成功获取的已发布规则。
+    const boundBase = rulesReference.base;
+    const resource = rulesReference.resource;
+    const candidates = useDataSourceStore.getState().sources
+      .filter((source) => source.enabled && source.kind === 'service');
+    // 同一份值班表可能同时出现在内置服务和本地预览服务：各自取已发布规则，
+    // 按发布时间取最新，避免本地预览刚发布的规则被旧服务版本盖住。
+    void Promise.all(candidates.map(async (source) => {
+      try {
+        const { status, data } = await sourceRequest<{
+          rules?: Partial<DutyRules>; published?: boolean; revision?: number; updatedAt?: number;
+        }>(`api/v1/duty-rules/${resource}`, {
+          base: source.url, token: source.token, account: rulesAccount,
+        });
+        if (status !== 200 || !data?.rules) return null;
+        return {
+          rules: normalizeDutyRules(data.rules),
+          published: data.published === true,
+          revision: Number(data.revision) || 0,
+          updatedAt: Number(data.updatedAt) || 0,
+          bound: source.url === boundBase,
+        };
+      } catch {
+        return null;
+      }
+    })).then((results) => {
+      if (!active) return;
+      const valid = results.filter((item): item is NonNullable<typeof item> => item !== null);
+      if (!valid.length) return;
+      valid.sort((a, b) => Number(b.published) - Number(a.published)
+        || b.updatedAt - a.updatedAt || b.revision - a.revision || Number(b.bound) - Number(a.bound));
+      const best = valid[0];
+      setRuleSnapshot({ key: ruleKey, rules: best.rules, published: best.published });
     });
     return () => { active = false; };
-  }, [ruleKey, rulesReference?.resource, rulesService?.url, rulesService?.token, rulesAccount, rulesTick]);
+  }, [ruleKey, rulesReference?.resource, rulesServiceKey, rulesAccount, rulesTick]);
 
   // 标签配色跟随当前值班表：表里配了 tagColors 就用表里的，没配则用软件内置默认值
   useEffect(() => {

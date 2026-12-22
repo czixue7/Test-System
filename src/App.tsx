@@ -102,6 +102,8 @@ const App: React.FC = () => {
   // 进入应用后自动检测一次更新，有可用更新才弹出更新弹窗
   useEffect(() => {
     if (initializing) return;
+    // 开发/实时预览运行的是当前最新源码，不按正式发布包的构建号弹出更新提示。
+    if (import.meta.env.DEV) return;
     const timer = setTimeout(() => {
       void checkForUpdate();
     }, 800);
