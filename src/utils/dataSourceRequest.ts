@@ -114,7 +114,7 @@ export async function sourceRequest<T>(
           ...(body ? { "Content-Type": "application/json" } : {}),
         }, () => invoke<{ status: number; body: string }>(
           "data_source_request",
-          { url, token, method, body, accountToken: account ?? null },
+          { url, token, method, body, accountToken: account || null },
         ), reply => ({ status: reply.status, bodyNote: `原生请求响应，${reply.body.length} 字符` }));
         status = result.status;
         text = result.body;

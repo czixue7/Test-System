@@ -9,7 +9,6 @@ import {
   gradeFromBlankResults,
 } from '../utils/answerUtils';
 import { useSettingsStore } from './settingsStore';
-import { getStoreValue, setStoreValue, removeStoreValue } from '../utils/tauriStore';
 import {
   gradeFillBlankQuestion,
   gradeSubjective,
@@ -17,8 +16,6 @@ import {
   gradeBatchWithStream,
   BatchGradingItem
 } from '../utils/aiGrading';
-
-const PROGRESS_KEY = 'exam-progress';
 
 export interface SavedProgress {
   mode: 'practice' | 'exam';
@@ -70,10 +67,7 @@ interface ExamStore {
   getProgress: () => { answered: number; total: number };
   getStatistics: () => { correct: number; partial: number; incorrect: number; totalScore: number; maxScore: number };
   isAllConfirmed: () => boolean;
-  loadExamProgress: () => Promise<SavedProgress | null>;
-  saveExamProgress: (mode: 'practice' | 'exam', elapsedTime: number, practiceMode?: string) => Promise<void>;
-  restoreExamProgress: (progress: SavedProgress) => Promise<void>;
-  clearExamProgress: () => Promise<void>;
+  restoreExamProgress: (progress: SavedProgress) => void;
 }
 
 const checkAnswer = (question: Question, answer: string | string[]): { isCorrect: 0 | 1 | 2; score: number; blankResults?: BlankResult[] } => {
@@ -364,6 +358,7 @@ export const useExamStore = create<ExamStore>((set, get) => ({
       };
     }
 
+    if (get().examState?.questions !== state.examState.questions) return;
     set((state) => {
       if (!state.examState) return state;
       const newResults = new Map(state.examState.results);
@@ -908,11 +903,9 @@ export const useExamStore = create<ExamStore>((set, get) => ({
       return (questionIdOrder.get(a.questionId!) ?? 0) - (questionIdOrder.get(b.questionId!) ?? 0);
     });
 
-    set((state) => ({
-      examState: state.examState
-        ? { ...state.examState, isFinished: true }
-        : null
-    }));
+    if (get().examState?.questions === state.examState.questions) {
+      set(current => ({ examState: { ...current.examState!, isFinished: true } }));
+    }
 
     return userAnswers;
   },
@@ -973,36 +966,8 @@ export const useExamStore = create<ExamStore>((set, get) => ({
     return state.examState.results.size === total;
   },
 
-  // 只读加载保存的进度，不修改任何状态（无副作用）
-  loadExamProgress: async () => {
-    const progress = await getStoreValue<SavedProgress | null>(PROGRESS_KEY, null);
-    return progress;
-  },
-
-  // 保存当前答题进度
-  saveExamProgress: async (mode, elapsedTime, practiceMode) => {
-    const state = get();
-    if (!state.examState) return;
-
-    const progress: SavedProgress = {
-      mode,
-      bankId: state.examState.bankId || '',
-      bankName: state.examState.bankName || '',
-      questions: state.examState.questions,
-      currentIndex: state.examState.currentIndex,
-      answers: Array.from(state.examState.answers.entries()),
-      results: Array.from(state.examState.results.entries()),
-      startTime: state.examState.startTime,
-      elapsedTime,
-      practiceMode,
-      savedAt: Date.now()
-    };
-
-    await setStoreValue(PROGRESS_KEY, progress);
-  },
-
   // 显式恢复答题进度（仅在调用方确认匹配后调用）
-  restoreExamProgress: async (progress) => {
+  restoreExamProgress: (progress) => {
     set({
       examState: {
         bankId: progress.bankId,
@@ -1015,9 +980,5 @@ export const useExamStore = create<ExamStore>((set, get) => ({
         isFinished: false
       }
     });
-  },
-
-  clearExamProgress: async () => {
-    await removeStoreValue(PROGRESS_KEY);
   }
 }));

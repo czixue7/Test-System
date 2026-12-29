@@ -1,7 +1,7 @@
 import DutyNavigation from '../components/DutyNavigation';
 import { DutyCalendarDay } from '../components/DutyCalendarDay';
 import { formatDate, calendarGroups, calendarDays, dutySections, dutyPeople, weeklyPlan, groupDrillsByBadge } from '../utils/dutyCalendar';
-import React, { useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import React, { useCallback, useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useBackNavigation } from '../hooks/useBackNavigation';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useDutyScheduleStore } from '../store/dutyScheduleStore';
@@ -23,7 +23,7 @@ import { mergePublishedDuty, sameDutyContent } from '../utils/dutyAutoUpdate';
 import { assertSourceAvailable, sourceRequest } from '../utils/dataSourceRequest';
 import { DutyHeading, DutyPersonChip } from '../components/DutyPeople';
 import { balancePatrol, publishedPatrolRole, whitePatrolRoles, whitePatrolRows } from '../utils/dutyRuleInference';
-import { aggregatePatrolTags, normalizeDutyRules } from '../utils/dutyRules';
+import { aggregatePatrolTags, normalizeDutyRules, preferDutyRules, zoneIdForLabel } from '../utils/dutyRules';
 import { sortDutyTags } from '../utils/dutyTags';
 import { parseDutyExcelFile, parseJsonDutyText, isRestShiftText, DutyParseResult } from '../utils/dutyParsers';
 import { generateDutyForecast } from '../utils/dutyForecast';
@@ -37,13 +37,40 @@ import { applyDutyTagColors } from '../utils/dutyTagColors';
 const STORAGE_KEY_CURRENT_DUTY = 'current-duty-id';
 
 function aggregateModalPersons(persons: DutyTagPerson[], rules: DutyRules | undefined, side: 'white' | 'night'): DutyTagPerson[] {
-  const zoneOf = (label: string) => rules?.shifts[side].find(tag => tag.name === label)?.zoneId;
+  const zoneOf = (label: string) => zoneIdForLabel(rules, side, label);
   return persons.map(person => ({
     name: person.name,
     tags: sortDutyTags(aggregatePatrolTags(
       person.tags.filter(tag => tag.kind !== 'on'), rules?.zones ?? [], zoneOf,
     )),
   }));
+}
+
+type DutyRuleSnapshot = { key: string; rules: DutyRules; published: boolean; revision: number; updatedAt: number; bound: boolean };
+const RULE_CACHE_PREFIX = 'duty-rules-snapshot:';
+const ruleSnapshotCache = new Map<string, DutyRuleSnapshot>();
+
+function readCachedRuleSnapshot(key?: string): DutyRuleSnapshot | undefined {
+  if (!key) return undefined;
+  const memo = ruleSnapshotCache.get(key);
+  if (memo) return memo;
+  try {
+    const raw = localStorage.getItem(RULE_CACHE_PREFIX + key);
+    if (!raw) return undefined;
+    const parsed = JSON.parse(raw) as Partial<DutyRuleSnapshot>;
+    if (parsed?.key !== key || !parsed.rules) return undefined;
+    const snapshot = { key, rules: normalizeDutyRules(parsed.rules), published: parsed.published === true,
+      revision: Number(parsed.revision) || 0, updatedAt: Number(parsed.updatedAt) || 0, bound: !!parsed.bound };
+    ruleSnapshotCache.set(key, snapshot);
+    return snapshot;
+  } catch {
+    return undefined;
+  }
+}
+
+function storeRuleSnapshot(snapshot: DutyRuleSnapshot) {
+  ruleSnapshotCache.set(snapshot.key, snapshot);
+  try { localStorage.setItem(RULE_CACHE_PREFIX + snapshot.key, JSON.stringify(snapshot)); } catch { /* 存储不可用时保留内存缓存 */ }
 }
 
 const SHIFT_LABEL: Record<DutyShiftType, string> = {
@@ -206,7 +233,7 @@ const DutySchedule: React.FC = () => {
   const [roleEditOpen, setRoleEditOpen] = useState(false);
   // 班组卡片点击后按姓名分组展示的全部标签
   const [tagModal, setTagModal] = useState<{
-    title: string; subtitle: string; persons: DutyTagPerson[];
+    title: string; subtitle: string;
     date: string; group: string; category: 'white' | 'night';
   } | null>(null);
   // 名单缓存：切换日期、自动同步或导入重算导致数据短暂为空时沿用上一次名单，
@@ -278,15 +305,54 @@ const DutySchedule: React.FC = () => {
 
   // 标签拖动：把某人当天的岗位标签移给同班组另一人，原持有人若当天没有岗位则显示为「当班」。
   // 只改当天这一条岗位记录，不做全表改名。
+  const latestEffectiveDuty = () => {
+    const id = currentDuty?.id ?? storedDuty?.id;
+    const fromStore = id ? useDutyScheduleStore.getState().getDuty(id) : undefined;
+    const latestStored = fromStore ?? storedDuty;
+    return {
+      stored: latestStored,
+      duty: latestStored ? dutyWithSharedAnnotations(latestStored) : currentDuty,
+      id,
+    };
+  };
+
+  const resolveRoleForEdit = (
+    date: string, group: string, shiftType: 'white' | 'night',
+    latest: ReturnType<typeof latestEffectiveDuty>,
+  ): DutyRoleAssignment | undefined => {
+    const { stored, duty } = latest;
+    if (!duty) return undefined;
+    const roles = normalizeRolePersonOrder(duty.roles || []);
+    const exact = roles.find(role => role.date === date && role.group === group
+      && roleShiftCategory(role.shiftType) === shiftType);
+    const legacy = roles.filter(role => role.date === date && role.group === group);
+    const original = exact ?? (legacy.length === 1 ? legacy[0] : undefined);
+    if (!stored || !dutyRules || !rulesPublished) return original;
+    const key = `role/${date}/${group}/${shiftType}`;
+    const shared = stored.sharedAnnotations;
+    if (stored.localDutyEdits?.[key] || shared?.snapshot?.entries[key]
+      || shared?.pending.some(batch => batch.changes[key])) return original;
+    const dayShifts = duty.shifts.filter(shift => shift.date === date && shift.group);
+    const sections = dutySections(dayShifts, roles, date);
+    const section = sections.find(item => item.onDutyGroup === group && item.shiftType === shiftType);
+    const present = section?.members.length ? section.members
+      .filter(m => m.origin !== 'rest' && !isRestShiftText(m.shift.tasks[0]))
+      .map(m => m.shift.personInCharge?.trim() ?? '').filter(Boolean) : undefined;
+    return publishedPatrolRole(dutyRules, group, shiftType, date, present, original);
+  };
+
+  // 标签拖动：把某人当天的岗位标签移给同班组另一人，原持有人若当天没有岗位则显示为「当班」。
+  // 只改当天这一条岗位记录，不做全表改名。
   const applyRolePatch = (
     date: string, group: string, category: 'white' | 'night',
     patch: (role: DutyRoleAssignment) => DutyRoleAssignment | null,
     log?: { action: DutyLogAction; actionLabel: string; detail: string },
   ): boolean => {
-    if (!currentDuty) return false;
-    const basis = currentDuty;
-    const target = findRole(date, group, category);
+    const latest = latestEffectiveDuty();
+    if (!latest.id || !latest.duty) return false;
+    const target = resolveRoleForEdit(date, group, category, latest) ?? findRole(date, group, category);
     if (!target) return false;
+    const basis = latest.duty;
     const next = patch(target);
     if (!next) return false;
     const roles = (basis.roles || []).map((role) => (
@@ -297,38 +363,48 @@ const DutySchedule: React.FC = () => {
     ));
     if (!roles.includes(next)) roles.push(next);
     const updates = { roles };
-    updateDuty(currentDuty.id, updates, basis);
+    updateDuty(latest.id, updates, basis);
     if (log) logEdit(log.action, log.actionLabel, log.detail, basis, updates);
     return true;
+  };
+
+  const zoneSubtree = (label: string): Set<string> | undefined => {
+    const zone = dutyRules?.zones.find(item => item.name === label);
+    if (!zone) return undefined;
+    const ids = new Set<string>([zone.id]);
+    for (let changed = true; changed;) {
+      changed = false;
+      for (const item of dutyRules?.zones ?? []) {
+        if (item.parentId && ids.has(item.parentId) && !ids.has(item.id)) {
+          ids.add(item.id);
+          changed = true;
+        }
+      }
+    }
+    return ids;
   };
 
   const handleMoveDutyTag = (fromPerson: string, label: string, toPerson: string): boolean => {
     if (!tagModal) return false;
     const { date, group, category } = tagModal;
     return applyRolePatch(date, group, category, (role) => {
+      const postZoneId = (post: DutyRoleAssignment['posts'][number]) =>
+        post.zoneId ?? zoneIdForLabel(dutyRules, category, postLabel(post.name));
       const exact = role.posts.filter((post) => post.person.trim() === fromPerson && postLabel(post.name) === label);
       let movable = exact;
       if (!exact.length) {
         // 合并显示的上级标签（如「(左)一层」）移动时，把它下面属于该人的末级巡检岗位整体移走。
-        const zone = dutyRules?.zones.find(item => item.name === label);
-        if (!zone) return null;
-        const zoneIds = new Set<string>([zone.id]);
-        for (let changed = true; changed;) {
-          changed = false;
-          for (const item of dutyRules?.zones ?? []) {
-            if (item.parentId && zoneIds.has(item.parentId) && !zoneIds.has(item.id)) {
-              zoneIds.add(item.id);
-              changed = true;
-            }
-          }
-        }
+        const zoneIds = zoneSubtree(label);
+        if (!zoneIds) return null;
         movable = role.posts.filter((post) => post.person.trim() === fromPerson
-          && post.zoneId && zoneIds.has(post.zoneId));
+          && zoneIds.has(postZoneId(post) ?? ''));
       }
       if (!movable.length) return null;
-      const movableKeys = new Set(movable.map(post => `${postLabel(post.name)}|${post.zoneId ?? ''}`));
+      const postKey = (post: DutyRoleAssignment['posts'][number]) =>
+        `${postLabel(post.name)}|${postZoneId(post) ?? ''}`;
+      const movableKeys = new Set(movable.map(postKey));
       if (role.posts.some((post) => post.person.trim() === toPerson
-        && movableKeys.has(`${postLabel(post.name)}|${post.zoneId ?? ''}`))) return null;
+        && movableKeys.has(postKey(post)))) return null;
       const moving = new Set(movable);
       const posts = role.posts.filter((post) => !moving.has(post));
       if (role.leader?.trim() !== fromPerson && !posts.some(post => post.person.trim() === fromPerson)) {
@@ -348,10 +424,21 @@ const DutySchedule: React.FC = () => {
     const name = nextLabel.trim();
     if (!name) return false;
     return applyRolePatch(date, group, category, (role) => {
-      const index = role.posts.findIndex((post) => post.person.trim() === person && postLabel(post.name) === label);
-      if (index < 0) return null;
-      const posts = role.posts.map((post, i) => (i === index
-        ? { ...post, name, kind: dutyPostKind(name) }
+      const postZoneId = (post: DutyRoleAssignment['posts'][number]) =>
+        post.zoneId ?? zoneIdForLabel(dutyRules, category, postLabel(post.name));
+      const exactIndex = role.posts.findIndex((post) => post.person.trim() === person && postLabel(post.name) === label);
+      let indices: number[] = exactIndex >= 0 ? [exactIndex] : [];
+      if (!indices.length) {
+        const zoneIds = zoneSubtree(label);
+        if (zoneIds) indices = role.posts.flatMap((post, index) => (
+          post.person.trim() === person && zoneIds.has(postZoneId(post) ?? '') ? [index] : []
+        ));
+      }
+      if (!indices.length) return null;
+      const indexSet = new Set(indices);
+      const nextZone = dutyRules?.zones.find(zone => zone.name === name);
+      const posts = role.posts.map((post, i) => (indexSet.has(i)
+        ? { ...post, name, kind: dutyPostKind(name), zoneId: nextZone?.id }
         : post));
       return { ...role, posts: sortRolePosts(posts) };
     }, {
@@ -363,9 +450,12 @@ const DutySchedule: React.FC = () => {
 
   // 勾选需要巡检的人员后，按值班规则权重重新分配巡检标签；未勾选的人保留做表/保洁/休息等非巡检标签。
   const handleAssignPatrol = (checked: string[]): DutyTagPerson[] | null => {
-    if (!tagModal || !dutyRules || !currentDuty) return null;
+    if (!tagModal || !dutyRules) return null;
+    const latest = latestEffectiveDuty();
+    if (!latest.id || !latest.duty) return null;
+    const basis = latest.duty;
     const { date, group, category } = tagModal;
-    const target = findRole(date, group, category);
+    const target = resolveRoleForEdit(date, group, category, latest) ?? findRole(date, group, category);
     if (!target) return null;
     const leader = target.leader?.trim();
     const checkedNames = checked.filter((name, index) => name.trim() !== leader && checked.indexOf(name) === index);
@@ -375,7 +465,7 @@ const DutySchedule: React.FC = () => {
       post.zoneId && (post.kind ?? dutyPostKind(post.name)) === 'patrol');
     // 白班主巡检/辅助巡检的固定顺序取自发布底表，不能用已按轮换排序的计算结果反推，
     // 否则点击辅助巡检时会与服务台预览拿到的固定份额不一致。
-    const sourceRoles = normalizeRolePersonOrder((storedDuty ?? currentDuty).roles ?? []);
+    const sourceRoles = normalizeRolePersonOrder((latest.stored ?? currentDuty).roles ?? []);
     const sourceMatches = sourceRoles.filter(role => role.date === date && role.group === group);
     const sourceRole = sourceMatches.find(role => roleShiftCategory(role.shiftType) === category)
       ?? (sourceMatches.length === 1 ? sourceMatches[0] : undefined);
@@ -400,16 +490,20 @@ const DutySchedule: React.FC = () => {
       kept.add(person);
     }
     const next: DutyRoleAssignment = { ...target, posts: sortRolePosts(posts) };
-    const roles = (currentDuty.roles || []).map(role => (
+    const roles = (basis.roles || []).map(role => (
       role.date === target.date && role.group === target.group
         && roleShiftCategory(role.shiftType) === roleShiftCategory(target.shiftType) ? next : role
     ));
     if (!roles.includes(next)) roles.push(next);
     const updates = { roles };
-    updateDuty(currentDuty.id, updates, currentDuty);
-    logEdit('patrol', '巡检勾选', `${date} ${group || '长白班'} ${category === 'night' ? '夜班' : '白班'}：巡检人员 ${checkedNames.join('、') || '（无）'}`, currentDuty, updates);
-    const section = selectedSections.find(s => s.onDutyGroup === group && s.shiftType === category);
-    return section ? aggregateModalPersons(dutyPeople(section, next, dutyRules), dutyRules, category) : null;
+    updateDuty(latest.id, updates, basis);
+    logEdit('patrol', '巡检勾选', `${date} ${group || '长白班'} ${category === 'night' ? '夜班' : '白班'}：巡检人员 ${checkedNames.join('、') || '（无）'}`, basis, updates);
+    const sections = dutySections(basis.shifts.filter(shift => shift.date === date && shift.group),
+      normalizeRolePersonOrder(basis.roles || []), date);
+    const section = sections.find(item => item.onDutyGroup === group && item.shiftType === category) ?? {
+      shiftType: category, onDutyGroup: group, groupShiftType: next.shiftType, members: [],
+    } as Parameters<typeof dutyPeople>[0];
+    return aggregateModalPersons(dutyPeople(section, next, dutyRules), dutyRules, category);
   };
 
   // 人员交换：整体替换班次列表（swapPersonnel 已在弹窗内完成对调）
@@ -513,10 +607,14 @@ const DutySchedule: React.FC = () => {
   };
 
   // 旧版规则只合并标签，显式发布后的规则同时参与巡检分配。
-  const [ruleSnapshot, setRuleSnapshot] = useState<{ key: string; rules: DutyRules; published: boolean }>();
+  const [ruleSnapshot, setRuleSnapshot] = useState<DutyRuleSnapshot>();
   const ruleKey = storedDuty?.sourceFilename;
-  const dutyRules = ruleSnapshot?.key === ruleKey ? ruleSnapshot?.rules : undefined;
   const rulesReference = sharedDutyReference(storedDuty?.sourceFilename);
+  const cachedRuleSnapshot = useMemo(() => readCachedRuleSnapshot(ruleKey), [ruleKey]);
+  const activeRuleSnapshot = ruleSnapshot?.key === ruleKey ? ruleSnapshot
+    : cachedRuleSnapshot?.key === ruleKey ? cachedRuleSnapshot : undefined;
+  const dutyRules = activeRuleSnapshot?.rules;
+  const rulesPublished = !!activeRuleSnapshot?.published;
   const rulesService = useDataSourceStore((state) => state.sources.find(
     (source) => source.enabled && source.kind === 'service' && source.url === rulesReference?.base,
   ));
@@ -534,41 +632,55 @@ const DutySchedule: React.FC = () => {
   }, []);
   useEffect(() => {
     if (!rulesReference || !ruleKey || !rulesServiceKey) { setRuleSnapshot(undefined); return; }
+    const cached = readCachedRuleSnapshot(ruleKey);
+    if (cached) setRuleSnapshot((prev) => prev?.key === ruleKey ? prev : cached);
     let active = true;
+    let retryTimer: number | undefined;
+    const retryLater = () => {
+      if (!active) return;
+      retryTimer = window.setTimeout(() => { if (active) setRulesTick((tick) => tick + 1); }, 8000);
+    };
     const boundBase = rulesReference.base;
     const resource = rulesReference.resource;
     const candidates = useDataSourceStore.getState().sources
       .filter((source) => source.enabled && source.kind === 'service');
     // 同一份值班表可能同时出现在内置服务和本地预览服务：各自取已发布规则，
     // 按发布时间取最新，避免本地预览刚发布的规则被旧服务版本盖住。
-    void Promise.all(candidates.map(async (source) => {
+    // 规则 GET 为公开读取，不附带账号令牌，避免失效/非管理员令牌导致读取被拒。
+    let best = cached;
+    const requests = candidates.map(async (source) => {
       try {
         const { status, data } = await sourceRequest<{
           rules?: Partial<DutyRules>; published?: boolean; revision?: number; updatedAt?: number;
         }>(`api/v1/duty-rules/${resource}`, {
-          base: source.url, token: source.token, account: rulesAccount,
+          base: source.url, token: source.token, account: '',
         });
-        if (status !== 200 || !data?.rules) return null;
-        return {
-          rules: normalizeDutyRules(data.rules),
+        if (!active || status !== 200 || !data?.rules) return false;
+        const next = {
+          key: ruleKey, rules: normalizeDutyRules(data.rules),
           published: data.published === true,
           revision: Number(data.revision) || 0,
           updatedAt: Number(data.updatedAt) || 0,
           bound: source.url === boundBase,
         };
+        // A mirror without a rule file returns HTTP 200 and an empty revision 0.
+        // Apply each usable answer immediately. A slower mirror may only improve it.
+        if (!next.published && !next.rules.zones.length && !next.revision) return false;
+        if (!best || preferDutyRules(next, best)) {
+          best = next;
+          storeRuleSnapshot(next);
+          setRuleSnapshot(prev => prev?.key === next.key && prev.published === next.published
+            && JSON.stringify(prev.rules) === JSON.stringify(next.rules) ? prev : next);
+        }
+        return true;
       } catch {
-        return null;
+        return false;
       }
-    })).then((results) => {
-      if (!active) return;
-      const valid = results.filter((item): item is NonNullable<typeof item> => item !== null);
-      if (!valid.length) return;
-      valid.sort((a, b) => Number(b.published) - Number(a.published)
-        || b.updatedAt - a.updatedAt || b.revision - a.revision || Number(b.bound) - Number(a.bound));
-      const best = valid[0];
-      setRuleSnapshot({ key: ruleKey, rules: best.rules, published: best.published });
     });
-    return () => { active = false; };
+    void Promise.all(requests).then(results => {
+      if (active && !results.some(Boolean)) retryLater();
+    });
+    return () => { active = false; if (retryTimer) window.clearTimeout(retryTimer); };
   }, [ruleKey, rulesReference?.resource, rulesServiceKey, rulesAccount, rulesTick]);
 
   // 标签配色跟随当前值班表：表里配了 tagColors 就用表里的，没配则用软件内置默认值
@@ -647,21 +759,45 @@ const DutySchedule: React.FC = () => {
     return { exact, byGroup };
   }, [fixedOrderRoles]);
 
-  const findRole = (date: string, group: string, shiftType: 'white' | 'night') => {
+  // 详情面板分组(白/夜 → 当班班组 → 成员 on/cross/rest),提取到 useMemo 避免每次渲染重算
+  const selectedSections = useMemo(() => dutySections(selectedDate ? allShiftsByDate.get(selectedDate) ?? [] : [], fixedOrderRoles, selectedDate),
+    [selectedDate, allShiftsByDate, fixedOrderRoles]);
+
+  const findRole = useCallback((date: string, group: string, shiftType: 'white' | 'night') => {
     const role = rolesByDateGroup.exact.get(`${date}-${group}-${shiftType}`);
     const legacy = rolesByDateGroup.byGroup.get(`${date}-${group}`) || [];
     const original = role ?? (legacy.length === 1 ? legacy[0] : undefined);
-    if (!dutyRules || !ruleSnapshot?.published || date !== selectedDate) return original;
+    if (!dutyRules || !rulesPublished) return original;
     const key = `role/${date}/${group}/${shiftType}`;
     const shared = storedDuty?.sharedAnnotations;
     if (storedDuty?.localDutyEdits?.[key] || shared?.snapshot?.entries[key]
       || shared?.pending.some(batch => batch.changes[key])) return original;
-    const section = selectedSections.find(s => s.onDutyGroup === group && s.shiftType === shiftType);
+    const daySections = date === selectedDate ? selectedSections
+      : dutySections(allShiftsByDate.get(date) ?? [], fixedOrderRoles, date);
+    const section = daySections.find(s => s.onDutyGroup === group && s.shiftType === shiftType);
     const present = section?.members.length ? section.members
       .filter(m => m.origin !== 'rest' && !isRestShiftText(m.shift.tasks[0]))
       .map(m => m.shift.personInCharge?.trim() ?? '').filter(Boolean) : undefined;
     return publishedPatrolRole(dutyRules, group, shiftType, date, present, original);
-  };
+  }, [rolesByDateGroup, dutyRules, rulesPublished, storedDuty, selectedDate, selectedSections, allShiftsByDate, fixedOrderRoles]);
+
+  const tagModalSection = useMemo(() => {
+    if (!tagModal) return undefined;
+    const sections = tagModal.date === selectedDate
+      ? selectedSections
+      : dutySections(allShiftsByDate.get(tagModal.date) ?? [], fixedOrderRoles, tagModal.date);
+    return sections.find(sec => sec.onDutyGroup === tagModal.group && sec.shiftType === tagModal.category);
+  }, [tagModal, selectedDate, selectedSections, allShiftsByDate, fixedOrderRoles]);
+
+  const tagModalPersons = useMemo(() => {
+    if (!tagModal) return [] as DutyTagPerson[];
+    const role = findRole(tagModal.date, tagModal.group, tagModal.category);
+    const section = tagModalSection ?? (role ? {
+      shiftType: tagModal.category, onDutyGroup: tagModal.group, groupShiftType: role.shiftType, members: [],
+    } as Parameters<typeof dutyPeople>[0] : undefined);
+    if (!section) return [] as DutyTagPerson[];
+    return aggregateModalPersons(dutyPeople(section, role, dutyRules), dutyRules, tagModal.category);
+  }, [tagModal, tagModalSection, findRole, dutyRules]);
 
   // 日历格班组字母(date → 各类别当班班组,白前夜后),提前算好供渲染查表,
   // 避免每次渲染对 42 个格子重复做 Map 统计。
@@ -755,10 +891,6 @@ const DutySchedule: React.FC = () => {
   // 优先用年度计划表展开的周演练（每周通常 1-2 项，不标注班组）；
   // 没有年度计划时才回退到演练抽检明细，并按名称去重。
   const weekDrills = useMemo(() => weeklyPlan(currentDuty, selectedDate), [currentDuty, selectedDate]);
-
-  // 详情面板分组(白/夜 → 当班班组 → 成员 on/cross/rest),提取到 useMemo 避免每次渲染重算
-  const selectedSections = useMemo(() => dutySections(selectedDate ? allShiftsByDate.get(selectedDate) ?? [] : [], fixedOrderRoles, selectedDate),
-    [selectedDate, allShiftsByDate, fixedOrderRoles]);
 
   const pageCalendar = (direction: -1 | 1) => {
     if (showFullMonth) {
@@ -1317,7 +1449,6 @@ const DutySchedule: React.FC = () => {
                         ? () => setTagModal({
                             title: `${g ? `${g} 班组` : '长白班'} · ${shiftLabel}`,
                             subtitle: selectedDate,
-                            persons: aggregateModalPersons(roster, dutyRules, sec.shiftType),
                             date: selectedDate,
                             group: g,
                             category: sec.shiftType === 'night' ? 'night' : 'white',
@@ -1640,11 +1771,12 @@ const DutySchedule: React.FC = () => {
         open={tagModal !== null}
         title={tagModal?.title || ''}
         subtitle={tagModal?.subtitle}
-        persons={tagModal?.persons || []}
+        persons={tagModalPersons}
         onMoveTag={handleMoveDutyTag}
         onRenameTag={handleRenameDutyTag}
         onAssignPatrol={handleAssignPatrol}
         approvalRequired={approvalRequired}
+        patrolRulesReady={!!dutyRules}
         onClose={() => setTagModal(null)}
       />
 

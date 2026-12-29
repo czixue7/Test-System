@@ -9,11 +9,11 @@ import { apiConcurrency, MAX_API_CONCURRENCY, validAPIConcurrency } from '../../
 const blank = { name: '', apiEndpoint: '', apiKey: '', apiModel: '', apiProvider: '', apiPassword: '', concurrency: 2 as number | string };
 const inputClass = 'w-full h-10 px-3 rounded-lg bg-gray-50 dark:bg-gray-700 border border-gray-300 dark:border-gray-600 text-sm text-gray-800 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-blue-500';
 
-const AIProfileSettings: React.FC = () => {
+const AIProfileSettings: React.FC<{ onFinishAdd?: () => void }> = ({ onFinishAdd }) => {
   const { aiProfiles, activeAIProfileId, saveAIProfile, activateAIProfile, deleteAIProfile } = useSettingsStore();
   const { showSuccess, showError } = useToast();
   const [expanded, setExpanded] = useState(false);
-  const [editing, setEditing] = useState<string | null>(null);
+  const [editing, setEditing] = useState<string | null>(onFinishAdd ? 'new' : null);
   const [draft, setDraft] = useState(blank);
   const [testing, setTesting] = useState(false);
   const testLock = useRef(false);
@@ -48,6 +48,7 @@ const AIProfileSettings: React.FC = () => {
     saveAIProfile(data, editing === 'new' ? undefined : editing ?? undefined);
     setEditing(null);
     showSuccess('配置已保存');
+    onFinishAdd?.();
   };
   const test = async () => {
     if (testLock.current) return;
@@ -68,6 +69,34 @@ const AIProfileSettings: React.FC = () => {
       setTesting(false);
     }
   };
+
+  const profileForm = (
+    <form onSubmit={event => { event.preventDefault(); if (!testing) save(); }} className="space-y-3 rounded-xl bg-gray-50 dark:bg-gray-900/40 p-3">
+      <h3 className="text-sm font-medium text-gray-800 dark:text-gray-100">{editing === 'new' ? '添加 AI 配置' : '编辑 AI 配置'}</h3>
+      {([
+        ['name', '配置名称', '如：日常判题 / 知识总结'],
+        ['apiEndpoint', 'API 地址', 'https://api.example.com/v1/chat/completions'],
+        ['apiKey', 'API Key', '请输入 API Key'],
+        ['apiModel', '模型名称', '如 glm-4-flash'],
+      ] as const).map(([key, label, placeholder]) => (
+        <label key={key} className="block text-xs text-gray-600 dark:text-gray-300">
+          {label}
+          <input required disabled={testing} type={key === 'apiKey' ? 'password' : key === 'apiEndpoint' ? 'url' : 'text'} autoComplete="off" value={draft[key]} onChange={event => { setDraft({ ...draft, [key]: event.target.value }); setResult(null); }} placeholder={placeholder} className={`${inputClass} mt-1 disabled:opacity-50`} />
+        </label>
+      ))}
+      <label className="block text-xs text-gray-600 dark:text-gray-300">并发限制
+        <input aria-label="并发限制" required disabled={testing} type="number" min={1} max={MAX_API_CONCURRENCY} step={1} value={draft.concurrency} onChange={event => setDraft({ ...draft, concurrency: event.target.value })} className={`${inputClass} mt-1 disabled:opacity-50`} />
+        <span className="block mt-1 text-xs text-gray-500 dark:text-gray-400">知识总结同时发出的请求数，默认 2。</span>
+      </label>
+      <div className="flex gap-2">
+        <button type="submit" disabled={testing} className="flex-1 h-10 rounded-lg bg-blue-500 text-white text-sm disabled:opacity-50">保存配置</button>
+        <button type="button" disabled={testing} onClick={test} className="flex-1 h-10 rounded-lg bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-200 text-sm disabled:opacity-50">{testing ? '测试中…' : '测试连接'}</button>
+        <button type="button" disabled={testing} onClick={() => onFinishAdd ? onFinishAdd() : setEditing(null)} className="px-2 text-sm text-gray-500 disabled:opacity-50">取消</button>
+      </div>
+      {result && <p role="status" className={`text-xs break-words ${result.success ? 'text-green-700 dark:text-green-400' : 'text-red-600 dark:text-red-400'}`}>{result.message}{result.success ? '，点击保存配置以保留' : ''}</p>}
+    </form>
+  );
+  if (onFinishAdd) return profileForm;
 
   return (
     <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-md overflow-hidden">
@@ -107,30 +136,7 @@ const AIProfileSettings: React.FC = () => {
           {editing === null ? (
             <button onClick={() => edit()} className="w-full py-2.5 rounded-xl border border-dashed border-blue-400 text-sm text-blue-600 dark:text-blue-400">＋ 添加 AI 配置</button>
           ) : (
-            <form onSubmit={event => { event.preventDefault(); if (!testing) save(); }} className="space-y-3 rounded-xl bg-gray-50 dark:bg-gray-900/40 p-3">
-              <h3 className="text-sm font-medium text-gray-800 dark:text-gray-100">{editing === 'new' ? '添加 AI 配置' : '编辑 AI 配置'}</h3>
-              {([
-                ['name', '配置名称', '如：日常判题 / 知识总结'],
-                ['apiEndpoint', 'API 地址', 'https://api.example.com/v1/chat/completions'],
-                ['apiKey', 'API Key', '请输入 API Key'],
-                ['apiModel', '模型名称', '如 glm-4-flash'],
-              ] as const).map(([key, label, placeholder]) => (
-                <label key={key} className="block text-xs text-gray-600 dark:text-gray-300">
-                  {label}
-                  <input required disabled={testing} type={key === 'apiKey' ? 'password' : key === 'apiEndpoint' ? 'url' : 'text'} autoComplete="off" value={draft[key]} onChange={event => { setDraft({ ...draft, [key]: event.target.value }); setResult(null); }} placeholder={placeholder} className={`${inputClass} mt-1 disabled:opacity-50`} />
-                </label>
-              ))}
-              <label className="block text-xs text-gray-600 dark:text-gray-300">并发限制
-                <input aria-label="并发限制" required disabled={testing} type="number" min={1} max={MAX_API_CONCURRENCY} step={1} value={draft.concurrency} onChange={event => setDraft({ ...draft, concurrency: event.target.value })} className={`${inputClass} mt-1 disabled:opacity-50`} />
-                <span className="block mt-1 text-xs text-gray-500 dark:text-gray-400">知识总结同时发出的请求数，默认 2。</span>
-              </label>
-              <div className="flex gap-2">
-                <button type="submit" disabled={testing} className="flex-1 h-10 rounded-lg bg-blue-500 text-white text-sm disabled:opacity-50">保存配置</button>
-                <button type="button" disabled={testing} onClick={test} className="flex-1 h-10 rounded-lg bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-200 text-sm disabled:opacity-50">{testing ? '测试中…' : '测试连接'}</button>
-                <button type="button" disabled={testing} onClick={() => setEditing(null)} className="px-2 text-sm text-gray-500 disabled:opacity-50">取消</button>
-              </div>
-              {result && <p role="status" className={`text-xs break-words ${result.success ? 'text-green-700 dark:text-green-400' : 'text-red-600 dark:text-red-400'}`}>{result.message}{result.success ? '，点击保存配置以保留' : ''}</p>}
-            </form>
+            profileForm
           )}
         </div>
       </Collapse>

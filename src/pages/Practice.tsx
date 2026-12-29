@@ -1,9 +1,9 @@
 import React, { useMemo, useState, useEffect, useCallback, useRef } from 'react';
-import { useBackNavigation } from '../hooks/useBackNavigation';
+import { useAnswerBack } from '../hooks/useAnswerBack';
 import QuestionStem from '../components/QuestionStem';
 import QuestionWorkspace, { type QuestionTone } from '../components/QuestionWorkspace';
 import QuestionFields, { isChoiceQuestion, ReferenceAnswer } from '../components/QuestionFields';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams } from 'react-router-dom';
 import { useQuestionBankStore } from '../store/questionBankStore';
 import { useExamStore, SavedProgress } from '../store/examStore';
 import { useRecordStore } from '../store/recordStore';
@@ -12,7 +12,7 @@ import { Question, QuestionBank, PracticeMode, UserAnswer } from '../types';
 import { useSwipeElement } from '../hooks/useSwipe';
 import { useToast } from '../hooks/useToast';
 import ImageViewer from '../components/ImageViewer';
-import ExitConfirmModal from '../components/ExitConfirmModal';
+import { loadAnswerProgress, useAnswerProgress } from '../hooks/useAnswerProgress';
 import ResumePromptModal from '../components/ResumePromptModal';
 import GradingResultCard from '../components/GradingResultCard';
 import { isEmptyAnswer } from '../utils/answerUtils';
@@ -31,13 +31,14 @@ const shuffleArray = <T,>(array: T[]): T[] => {
 const Practice: React.FC = () => {
   const { bankId, mode } = useParams<{ bankId: string; mode: string }>();
   const { getBank } = useQuestionBankStore();
-  const { examState, setAnswer, getAnswer, confirmAnswer, getResult, startExam, loadExamProgress, saveExamProgress, restoreExamProgress, clearExamProgress } = useExamStore();
+  const { examState, setAnswer, getAnswer, confirmAnswer, getResult, startExam, restoreExamProgress } = useExamStore();
   const { addRecord } = useRecordStore();
   const { markQuestionsDone, resetDoneQuestions } = useSettingsStore();
   const { showSuccess } = useToast();
 
   const [practiceQuestions, setPracticeQuestions] = useState<Question[]>([]);
-  const [practiceIndex, setPracticeIndex] = useState(0);
+  const practiceIndex = examState?.currentIndex ?? 0;
+  const setPracticeIndex = useExamStore(s => s.goToQuestion);
   // 顺序练题开启「避免重复做题」后，题库已无剩余题目
   const [isBankExhausted, setIsBankExhausted] = useState(false);
   // 一轮练习只能写一条测试记录（防止完成/退出两条路径重复写入）
@@ -54,7 +55,6 @@ const Practice: React.FC = () => {
   const [viewerImages, setViewerImages] = useState<string[] | null>(null);
   const [viewerInitialIndex, setViewerInitialIndex] = useState(0);
   const [sourceRect, setSourceRect] = useState<DOMRect | null>(null);
-  const [showExitConfirm, setShowExitConfirm] = useState(false);
   const [practiceStartTime, setPracticeStartTime] = useState<number>(0);
   const [elapsedTime, setElapsedTime] = useState(0);
   const [showResumePrompt, setShowResumePrompt] = useState(false);
@@ -75,6 +75,8 @@ const Practice: React.FC = () => {
 
   const bank = getBank(bankId!);
   const practiceMode = mode as PracticeMode;
+  const discardProgress = useAnswerProgress(bank, practiceMode,
+    isInitialized && !showResumePrompt && !isBankExhausted && practiceMode !== 'view' ? practiceStartTime : 0);
 
   useEffect(() => {
     const stored = localStorage.getItem('practice-data-global');
@@ -101,18 +103,16 @@ const Practice: React.FC = () => {
   useEffect(() => {
     if (!bank || !practiceMode || isInitialized) return;
 
+    let cancelled = false;
     const init = async () => {
-      // 仅顺序练题模式支持进度保存/恢复
-      const isProgressMode = practiceMode === 'sequential';
-
-      if (isProgressMode) {
-        const saved = await loadExamProgress();
-        if (saved && saved.mode === 'practice' && saved.bankId === bank.id && saved.practiceMode === practiceMode) {
+      if (practiceMode !== 'view') {
+        const saved = await loadAnswerProgress(bank, practiceMode);
+        if (cancelled) return;
+        if (saved) {
           // 匹配：立即完整恢复（题目、位置、答案、计时器），弹窗询问继续/重新开始
-          await restoreExamProgress(saved);
+          restoreExamProgress(saved);
           setPracticeQuestions(saved.questions);
-          setPracticeIndex(saved.currentIndex);
-          setShowAnswer(false);
+          setShowAnswer(!!saved.results.find(([id]) => id === saved.questions[saved.currentIndex].id)?.[1].isConfirmed);
           setPracticeStartTime(Date.now() - saved.elapsedTime * 1000);
           setElapsedTime(saved.elapsedTime);
           setResumeData(saved);
@@ -162,7 +162,6 @@ const Practice: React.FC = () => {
       roundRecordSavedRef.current = false;
       setIsBankExhausted(false);
       setPracticeQuestions(questions);
-      setPracticeIndex(0);
       setShowAnswer(false);
       setPracticeStartTime(Date.now());
       setElapsedTime(0);
@@ -170,13 +169,14 @@ const Practice: React.FC = () => {
       setIsInitialized(true);
     };
 
-    init();
-  }, [bank, practiceMode, wrongQuestions, commonQuestions, isInitialized, startExam, loadExamProgress, restoreExamProgress]);
+    void init();
+    return () => { cancelled = true; };
+  }, [bank, practiceMode, wrongQuestions, commonQuestions, isInitialized, startExam, restoreExamProgress]);
 
   // 计时器：顺序练题显示（与模拟考试画风统一）
   useEffect(() => {
     let interval: ReturnType<typeof setInterval>;
-    if (practiceMode === 'sequential' && isInitialized && practiceStartTime > 0 && !showResumePrompt) {
+    if (practiceMode !== 'view' && isInitialized && practiceStartTime > 0 && !showResumePrompt) {
       interval = setInterval(() => {
         setElapsedTime(Math.floor((Date.now() - practiceStartTime) / 1000));
       }, 1000);
@@ -236,8 +236,8 @@ const Practice: React.FC = () => {
   const handleFinishRound = async () => {
     if (isSubmitting) return;
     await saveRoundRecord(practiceQuestions);
-    await clearExamProgress();
-    showSuccess('本轮已结束，测试记录已保存', 2500);
+    await discardProgress();
+    showSuccess('本轮已结束', 2000);
     goBack();
   };
 
@@ -250,37 +250,16 @@ const Practice: React.FC = () => {
     setIsInitialized(false);
   };
 
-  const goBack = useBackNavigation('/');
-
-  const handleGoBack = () => {
-    // 仅顺序练题模式弹窗提醒保存；其他模式直接退出
-    if (practiceMode === 'sequential') {
-      setShowExitConfirm(true);
-    } else {
-      goBack();
-    }
-  };
-
-  const handleSaveAndExit = async () => {
-    // 保存进度表示本轮还没结束，下次可继续，不写测试记录
-    await saveExamProgress('practice', elapsedTime, practiceMode);
-    goBack();
-  };
-
-  const handleExitWithoutSave = async () => {
-    // 中途直接退出也算本轮结束：写出记录并标记已做，避免下次重复出题
-    await saveRoundRecord(practiceQuestions);
-    await clearExamProgress();
-    goBack();
-  };
+  const goBack = useAnswerBack(!!bank && practiceQuestions.length > 0);
 
   const handleResumeProgress = () => {
+    setPracticeStartTime(Date.now() - elapsedTime * 1000);
     setShowResumePrompt(false);
     setResumeData(null);
   };
 
   const handleStartFresh = async () => {
-    await clearExamProgress();
+    await discardProgress();
     setShowResumePrompt(false);
     setResumeData(null);
     setIsInitialized(false);
@@ -298,6 +277,7 @@ const Practice: React.FC = () => {
     try {
       const useAI = practiceMode !== 'wrong' && practiceMode !== 'sequential';
       await confirmAnswer(question.id, useAI);
+      if (useExamStore.getState().examState?.questions !== practiceQuestions) return;
 
       // ⚠️ 只有用户仍停留在被提交的那道题上时才自动展开答案面板。
       // 旧实现在 await 之后无条件 setShowAnswer(true)，AI 判题要几秒，
@@ -342,7 +322,7 @@ const Practice: React.FC = () => {
     if (isSubmitting || !question) return;
     setPracticeIndex(index);
     setShowAnswer(getResult(question.id)?.isConfirmed || false);
-  }, [practiceQuestions, isSubmitting, getResult]);
+  }, [practiceQuestions, isSubmitting, getResult, setPracticeIndex]);
 
   useSwipeElement(swipeRef, {
     onSwipeLeft: () => {
@@ -385,7 +365,7 @@ const Practice: React.FC = () => {
       <div className="min-h-screen bg-gray-50 dark:bg-gray-900 flex items-center justify-center">
         <div className="text-center p-4">
           <p className="text-gray-500 dark:text-gray-400 mb-4">题库不存在</p>
-          <button onClick={handleGoBack} className="px-4 py-2 bg-blue-500 text-white rounded-lg">返回</button>
+          <button onClick={goBack} className="px-4 py-2 bg-blue-500 text-white rounded-lg">返回</button>
         </div>
       </div>
     );
@@ -396,7 +376,7 @@ const Practice: React.FC = () => {
       <div className="min-h-screen bg-gray-50 dark:bg-gray-900 safe-header">
         <header className="sticky top-0 z-50 bg-gradient-to-r from-blue-500 to-blue-600 text-white shadow-lg dark:from-blue-700 dark:to-blue-800 transition-colors">
           <div className="max-w-lg mx-auto px-4 h-9 flex items-center justify-between">
-            <button onClick={handleGoBack} className="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-white/10 transition-colors">
+            <button onClick={goBack} className="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-white/10 transition-colors">
               <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" /></svg>
             </button>
             <h1 className="text-base font-semibold">{getModeTitle()}</h1>
@@ -435,7 +415,7 @@ const Practice: React.FC = () => {
         title={timed ? undefined : getModeTitle()}
         timer={timed ? `${Math.floor(elapsedTime / 60)}:${String(elapsedTime % 60).padStart(2, '0')}` : undefined}
         backLabel="返回"
-        onBack={handleGoBack}
+        onBack={goBack}
         index={practiceIndex}
         questions={questionNumbers}
         onSelect={handleGoToQuestion}
@@ -450,7 +430,7 @@ const Practice: React.FC = () => {
             className="rounded-lg bg-green-500 px-4 py-2 font-medium text-white hover:bg-green-600 disabled:opacity-60">
             {isSubmitting ? '判题中...' : '提交'}
           </button>
-        ) : timed && practiceIndex === practiceQuestions.length - 1 ? (
+        ) : !isViewMode && practiceIndex === practiceQuestions.length - 1 ? (
           <button type="button" onClick={handleFinishRound} disabled={isSubmitting}
             className="rounded-lg bg-blue-500 px-4 py-2 font-medium text-white hover:bg-blue-600 disabled:opacity-60">
             完成本轮
@@ -470,7 +450,12 @@ const Practice: React.FC = () => {
             </div>
           )}
           {!isViewMode && showAnswer && <GradingResultCard question={currentQuestion} answer={answer}
-            result={result} isConfirmed={confirmed} onOpenImages={openImageViewer} />}
+            result={result} isConfirmed={confirmed} onOpenImages={openImageViewer}
+            onExplain={text => {
+              const session = useExamStore.getState();
+              if (result && session.examState?.questions === practiceQuestions)
+                session.setResult(currentQuestion.id, { ...result, studyExplanation: text });
+            }} />}
         </div>
       </QuestionWorkspace>
 
@@ -481,15 +466,6 @@ const Practice: React.FC = () => {
           onClose={closeImageViewer}
           initialIndex={viewerInitialIndex}
           sourceRect={sourceRect}
-        />
-      )}
-
-      {showExitConfirm && (
-        <ExitConfirmModal
-          message="退出后未保存的答题进度将丢失，是否保存当前进度？"
-          onSave={handleSaveAndExit}
-          onExitWithoutSave={handleExitWithoutSave}
-          onCancel={() => setShowExitConfirm(false)}
         />
       )}
 

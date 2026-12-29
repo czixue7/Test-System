@@ -1,7 +1,7 @@
 {
   "name": "Answer_Test",
-  "version": "0.5.0",
-  "description": "答题测试库",
+  "version": "0.5.1",
+  "description": "简答",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -19,6 +19,7 @@
     "test:security": "tsx scripts/verify-markdown-safety.tsx",
     "test:utils": "tsx scripts/verify-utils.ts",
     "test:updater-duty": "tsx scripts/verify-updater-duty.ts",
+    "test:knowledge-search": "tsx scripts/verify-knowledge-search.ts",
     "test:ai-profiles": "tsx scripts/verify-ai-profiles.ts",
     "test:api-config-sync": "tsx scripts/verify-api-config-sync.ts",
     "test:summary-concurrency": "tsx scripts/verify-summary-concurrency.ts",
@@ -38,7 +39,7 @@
     "service:dev": "npm --prefix question-bank-service run tauri:dev",
     "service:preview": "node scripts/service-preview.mjs",
     "service:build": "npm --prefix question-bank-service run tauri:build",
-    "test": "npm run typecheck && npm run test:grading && npm run test:security && npm run test:utils && npm run test:updater-duty && npm run test:ai-profiles && npm run test:api-config-sync && npm run test:summary-concurrency && npm run test:duty-role-edits && npm run test:duty-auto-update && npm run test:data-source && npm run test:multi-source && npm run test:package-updates && npm run test:bank-sync && npm run test:manual-sync && npm run test:manual-resources && npm run test:published-duty && npm run test:duty-rules && npm run test:shared-duty && npm run test:bank-versions && npm run test:debug && npm run test:ui-release",
+    "test": "npm run typecheck && npm run test:grading && npm run test:security && npm run test:utils && npm run test:updater-duty && npm run test:ai-profiles && npm run test:knowledge-search && npm run test:api-config-sync && npm run test:summary-concurrency && npm run test:duty-role-edits && npm run test:duty-auto-update && npm run test:data-source && npm run test:multi-source && npm run test:package-updates && npm run test:bank-sync && npm run test:manual-sync && npm run test:manual-resources && npm run test:published-duty && npm run test:duty-rules && npm run test:shared-duty && npm run test:bank-versions && npm run test:debug && npm run test:ui-release",
     "typecheck": "tsc --noEmit",
     "test:debug": "node --import tsx scripts/verify-debug-console.ts && node --import tsx scripts/verify-debug-features.ts",
     "test:ui-release": "node --import tsx scripts/verify-ui-release.tsx"

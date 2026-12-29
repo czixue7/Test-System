@@ -37,8 +37,9 @@ assert(!partialCard.includes('<script>') && partialCard.includes('&lt;script&gt;
 const fixedCard = card({ ...semanticResult, isCorrect: 2, score: 3, gradingMode: 'fixed', blankResults: fillQuestion.correctAnswer instanceof Array ? fillQuestion.correctAnswer.map(text => ({ userAnswer: text, correctAnswer: text, isCorrect: true })) : [] });
 assert(fixedCard.includes('grading-card--correct') && fixedCard.includes('答案完全正确') && fixedCard.includes('固定规则判题'));
 const fallbackCard = card({ ...semanticResult, isCorrect: 0, score: 0, gradingMode: 'ai-fallback', aiExplanation: '【AI降级判题模式】\n请求失败，使用固定规则' });
-assert(fallbackCard.includes('grading-card--wrong') && fallbackCard.includes('固定规则判题（AI降级）') && (fallbackCard.match(/【AI降级判题模式】/g) || []).length === 1);
+assert(fallbackCard.includes('grading-card--wrong') && fallbackCard.includes('固定规则判题（AI降级）') && !fallbackCard.includes('【AI降级判题模式】'));
 const imageCard = card({ isCorrect: 0, score: 0, gradingMode: 'fixed' }, { ...fillQuestion, type: 'subjective', correctAnswer: { text: '图解答案', images: ['data:image/png;base64,AA=='] }, explanation: '题目原解析' });
+assert(!imageCard.includes('【固定判题模式】') && !imageCard.includes('请对照参考答案查看。') && imageCard.includes('AI 解析'));
 assert(imageCard.includes('放大参考答案图片1') && imageCard.includes('图解答案') && imageCard.includes('题目原解析'));
 
 const forbidden = ['duty-preview/', '../preview/', 'duty-page-preview:', 'PreviewPageSwitcher', '阶段预览', '阶段演示', '播放更新流程演示', '示例请求', '示例日志', '深色预览', '浅色预览', '未连接更新服务'];

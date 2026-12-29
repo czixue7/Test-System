@@ -1,4 +1,4 @@
-import { aggregatePatrolTags, type DutyRules } from '../utils/dutyRules';
+import { aggregatePatrolTags, zoneIdForLabel, type DutyRules } from '../utils/dutyRules';
 import { sortDutyTags, type DutyTagPerson } from '../utils/dutyTags';
 import './DutyPeople.css';
 
@@ -24,8 +24,7 @@ export function DutyHeading({ group: g, isNight, shiftLabel }: { group: string; 
 export function DutyPersonChip({ person, rules: dutyRules, side }: {
   person: DutyTagPerson; rules?: DutyRules; side: 'white' | 'night';
 }) {
-  const zoneOf = (label: string) => dutyRules?.shifts[side]
-    .find(tag => tag.name === label)?.zoneId;
+  const zoneOf = (label: string) => zoneIdForLabel(dutyRules, side, label);
   const tags = sortDutyTags(aggregatePatrolTags(
     person.tags.filter(tag => tag.kind !== 'on'), dutyRules?.zones ?? [], zoneOf,
   ));

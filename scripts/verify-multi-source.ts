@@ -37,7 +37,9 @@ const { configuredRelease } = await import("../src/utils/releaseSources");
 const { rawUrlCandidates, fetchRemoteText } =
   await import("../src/utils/remoteRepo");
 const { hydrateSourceBank } = await import("../src/utils/dataSourceAssets");
-const { checkUpdate, downloadApk } = await import("../src/utils/updater");
+const { checkUpdate, downloadApk, CURRENT_VERSION } = await import("../src/utils/updater");
+const [major, minor, patch] = CURRENT_VERSION.split(".").map(Number);
+const nextTag = "v" + [major, minor, patch + 1].join(".");
 const { useUpdaterStore } = await import("../src/store/updaterStore");
 
 assert.deepEqual(
@@ -129,7 +131,7 @@ globalThis.fetch = (async (url: string, init?: RequestInit) => {
         ? {
             releases: [
               {
-                tag: { name: "v0.5.0" },
+                tag: { name: nextTag },
                 release: {
                   description: "hash:20261020",
                   attach_files: [
@@ -144,7 +146,7 @@ globalThis.fetch = (async (url: string, init?: RequestInit) => {
           }
         : [
             {
-              tag_name: "v0.5.0",
+              tag_name: nextTag,
               body: `hash:${githubHash}`,
               assets: [
                 {

@@ -28,11 +28,12 @@ interface DutyTagModalProps {
   onAssignPatrol?: (checked: string[]) => DutyTagPerson[] | null;
   /** 共享值班表且当前不是管理员：操作只提交管理员审核，更改后通过 toast 提示等待批准。 */
   approvalRequired?: boolean;
+  patrolRulesReady?: boolean;
 }
 
 // 班组卡片点击后的「按姓名分组标签」弹窗：同一人的巡检、做表、休息、跨组等标签集中展示。
 const DutyTagModal: React.FC<DutyTagModalProps> = ({
-  open, title, subtitle, persons, onClose, onMoveTag, onRenameTag, onAssignPatrol, approvalRequired,
+  open, title, subtitle, persons, onClose, onMoveTag, onRenameTag, onAssignPatrol, approvalRequired, patrolRulesReady = true,
 }) => {
   // 关闭时父组件会立刻清空 persons，但 Modal 还有淡出动画，
   // 因此这里缓存最后一次打开时的内容，避免弹窗未消失内容先变空。
@@ -89,6 +90,10 @@ const DutyTagModal: React.FC<DutyTagModalProps> = ({
     if (!onAssignPatrol || !editEnabled) return;
     if (list.find(item => item.name === person)?.tags.some(tag => tag.kind === 'leader')) {
       showWarning('值班长不参与自动巡检分配');
+      return;
+    }
+    if (!patrolRulesReady) {
+      showWarning('值班规则加载中，请稍后重试');
       return;
     }
     const nextChecked = new Set(checked);

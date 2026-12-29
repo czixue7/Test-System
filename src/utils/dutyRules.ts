@@ -120,6 +120,19 @@ export function leafZones(zones: DutyRuleZone[]) {
   return zones.filter(zone => !parents.has(zone.id));
 }
 
+/** 解析巡检岗位名称对应的区域 ID：优先当前班次已发布标签，其次按区域名称直接匹配。 */
+export function zoneIdForLabel(rules: DutyRules | undefined, side: 'white' | 'night', label: string): string | undefined {
+  if (!rules) return undefined;
+  const normalize = (value: string) => value.normalize('NFKC').trim().replace(/^副岗位\s*/, '').replace(/\s+/g, '');
+  const name = normalize(label);
+  const ids = new Set(rules.zones.map(zone => zone.id));
+  const matches = rules.shifts[side]?.filter(item => item.kind === 'patrol' && normalize(item.name) === name && item.zoneId && ids.has(item.zoneId));
+  const candidates = new Set(matches?.map(item => item.zoneId));
+  if (candidates.size === 1) return matches?.[0]?.zoneId;
+  const zones = rules.zones.filter(zone => normalize(zone.name) === name);
+  return zones.length === 1 ? zones[0].id : undefined;
+}
+
 /** 巡检标签汇总到最上层区域，用于展示时避免同一大标签重复出现。 */
 export function zoneRoot(zones: DutyRuleZone[], zoneId?: string): DutyRuleZone | undefined {
   if (!zoneId) return undefined;
@@ -162,11 +175,13 @@ export function aggregatePatrolTags<T extends { label: string; kind: string; zon
     list.push(zone);
     children.set(zone.parentId, list);
   }
+  const zoneIds = new Set(zones.map(zone => zone.id));
   const covered = new Map<string, number>();
   const result = new Map(tags.map((t, i) => [i, t]));
   tags.forEach((t, i) => {
-    const id = t.kind === 'patrol' && (t.zoneId ?? zoneOf(t.label));
-    if (id && !children.has(id)) covered.set(id, i);
+    if (t.kind !== 'patrol') return;
+    const id = t.zoneId && zoneIds.has(t.zoneId) ? t.zoneId : zoneOf(t.label);
+    if (id && zoneIds.has(id)) covered.set(id, i);
   });
   function visit(zone: DutyRuleZone) {
     const list = children.get(zone.id);
@@ -176,7 +191,7 @@ export function aggregatePatrolTags<T extends { label: string; kind: string; zon
     const indices = list.map(child => covered.get(child.id)!);
     const first = Math.min(...indices);
     indices.forEach(i => result.delete(i));
-    result.set(first, { ...tags[first], label: zone.name });
+    result.set(first, { ...tags[first], label: zone.name, zoneId: zone.id });
     covered.set(zone.id, first);
   }
   zones.filter(z => !z.parentId).forEach(visit);
@@ -351,4 +366,13 @@ export function assignDutyTag(rules: DutyRules, side: 'white' | 'night', key: st
   const tag: DutyRuleTag = zone ? { id, zoneId: zone.id, name: zone.name, kind: 'patrol' }
     : { id, tagId: item!.id, name: item!.name, kind: item!.kind };
   return { ...rules, shifts: { ...rules.shifts, [side]: [...list, tag] } };
+}
+
+type RuleVersion = { published: boolean; revision: number; updatedAt: number; bound: boolean };
+export function preferDutyRules(next: RuleVersion, previous: RuleVersion): boolean {
+  // Rollbacks may publish an older revision with a newer timestamp.
+  const priority = Number(next.published) - Number(previous.published)
+    || next.updatedAt - previous.updatedAt || next.revision - previous.revision
+    || Number(next.bound) - Number(previous.bound);
+  return priority >= 0;
 }

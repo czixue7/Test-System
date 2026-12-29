@@ -80,10 +80,11 @@ export async function getStoreValue<T>(key: string, defaultValue: T): Promise<T>
   return defaultValue;
 }
 
-export async function setStoreValue<T>(key: string, value: T): Promise<void> {
+export function cacheStoreValue<T>(key: string, value: T): boolean {
   // 始终保存到 localStorage 作为备份
   try {
     localStorage.setItem(getLocalStorageKey(key), JSON.stringify(value));
+    return true;
   } catch (e) {
     const name = (e as { name?: string })?.name;
     if (name === 'QuotaExceededError' || name === 'NS_ERROR_DOM_QUOTA_REACHED') {
@@ -98,7 +99,12 @@ export async function setStoreValue<T>(key: string, value: T): Promise<void> {
     } catch (removeError) {
       // 忽略
     }
+    return false;
   }
+}
+
+export async function setStoreValue<T>(key: string, value: T): Promise<void> {
+  cacheStoreValue(key, value);
 
   // 如果不是 Tauri 环境，只使用 localStorage
   if (!isTauri()) {

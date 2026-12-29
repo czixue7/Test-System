@@ -1,6 +1,6 @@
 > **环境已迁移（2026-09-25）**：编译工具链统一到系统共享目录 `D:\Android\Sdk`，通过用户级环境变量 `ANDROID_HOME` / `JAVA_HOME` / `NDK_HOME` 使用；项目内 `.android-sdk` 与 `local.properties` 已移除。本文中出现的旧路径均为历史记录。
 
-# 答题测试库
+# 简答
 
 一个基于 Tauri 2.x 构建的跨平台测试应用，支持 Windows 桌面端和 Android 移动端。
 
@@ -295,7 +295,7 @@ Low_Voltage_Electrician_Exam/
 | 文件/目录 | 说明 |
 |-----------|------|
 | `low-voltage-electrician-exam.exe` | 可直接运行的应用程序（无需安装） |
-| `bundle/nsis/答题测试库_0.4.2_x64-setup.exe` | NSIS 安装程序（带安装向导） |
+| `bundle/nsis/简答_0.4.2_x64-setup.exe` | NSIS 安装程序（带安装向导） |
 
 ## NSIS 安装包汉化配置
 

@@ -70,15 +70,25 @@ try {
         if ($Target -ne 'aarch64') { throw 'This app currently packages arm64 only' }
         # Run native compilation outside the JVM (some Windows hosts deny Java child processes).
         & $PSCommandPath -NativeOnly -Target $Target -Profile $Profile
-        # 将最新的前端产物同步到 Android 资源目录；否则 Gradle 会把上一次的旧 dist 打进 APK
+        # Sync the fresh frontend before Gradle packages the APK.
         $distDir = Join-Path $repo 'dist'
         $assetDir = Join-Path $android 'app/src/main/assets'
         if (!(Test-Path -LiteralPath (Join-Path $distDir 'index.html'))) { throw 'Frontend dist is missing index.html' }
         if (Test-Path -LiteralPath $assetDir) {
-            # 清空旧前端产物，避免已移除的功能目录（如预演练资源）残留进 APK。
-            Get-ChildItem -LiteralPath $assetDir -Force | Where-Object { $_.Name -ne '.gitkeep' } | ForEach-Object { Remove-Item -LiteralPath $_.FullName -Recurse -Force }
+            # Only clear generated web assets in this project's Android build.
+            $root = Get-Item -LiteralPath $assetDir -Force
+            if ($root.FullName -ne [IO.Path]::GetFullPath($assetDir) -or ($root.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                throw 'Invalid Android assets directory'
+            }
+            $entries = @(Get-ChildItem -LiteralPath $root.FullName -Force | Where-Object { $_.Name -ne '.gitkeep' })
+            foreach ($entry in $entries) {
+                if ([IO.Path]::GetDirectoryName($entry.FullName) -ne $root.FullName -or ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                    throw 'Unexpected Android asset path'
+                }
+                Remove-Item -LiteralPath $entry.FullName -Recurse -Force
+            }
             $leftover = @(Get-ChildItem -LiteralPath $assetDir -Force | Where-Object { $_.Name -ne '.gitkeep' })
-            if ($leftover.Count -gt 0) { throw "Android 前端资源目录未能清空：$($leftover.Name -join ', ')" }
+            if ($leftover.Count -gt 0) { throw "Failed to clear Android assets: $($leftover.Name -join ', ')" }
         }
         New-Item -ItemType Directory -Path $assetDir -Force | Out-Null
         Copy-Item -Path (Join-Path $distDir '*') -Destination $assetDir -Recurse -Force

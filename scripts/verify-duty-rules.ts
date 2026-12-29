@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { parseJsonDutyText, parseDutyExcelFile } from '../src/utils/dutyParsers';
 import { inferDutyRules, publishedPatrolRole, balancePatrol, recognitionSummary } from '../src/utils/dutyRuleInference';
-import { assignDutyTag, aggregatePatrolTags, syncPatrolReferences, referencedLeaves, zoneRows, insertParentZone, validateDraft, normalizeDutyRules, emptyDutyRules } from '../src/utils/dutyRules';
+import { assignDutyTag, aggregatePatrolTags, preferDutyRules, syncPatrolReferences, referencedLeaves, zoneRows, insertParentZone, validateDraft, normalizeDutyRules, emptyDutyRules, zoneIdForLabel } from '../src/utils/dutyRules';
 
 const fixture = {
   roles: [
@@ -102,7 +102,23 @@ assert.deepEqual(labels('一层', '三层'), ['一层', '三层']);
 assert.deepEqual(labels('一层', '二层'), ['低层']);
 assert.deepEqual(labels('一层', '二层', '三层'), ['全楼']);
 assert.deepEqual(labels('一层', '一层'), ['一层', '一层']);
+// 旧岗位只有区域名称、没有 zoneId 时也能按名称解析后合并。
+const nameOnly = (...names: string[]) => aggregatePatrolTags(
+  names.map(label => ({ label, kind: 'patrol' })),
+  draft.zones,
+  name => zoneIdForLabel({ ...draft, shifts: { white: [], night: [] } }, 'white', name),
+).map(t => t.label);
+assert.deepEqual(nameOnly('一层', '二层'), ['低层']);
+assert.deepEqual(nameOnly('一层', '二层', '三层'), ['全楼']);
 assert.equal(validateDraft(draft), undefined);
+const legacyTags = ['一层', '二层'].map(label => ({ label, kind: 'patrol', zoneId: 'old-' + label }));
+const mergedLegacy = aggregatePatrolTags(legacyTags, draft.zones, name => zoneIdForLabel(draft, 'white', name));
+assert.deepEqual(mergedLegacy.map(t => [t.label, t.zoneId]), [['低层', 'low']]);
+assert.equal(zoneIdForLabel({ ...draft, zones: [{ id: 'id1', name: '(左)一层' }] }, 'white', '副岗位 （左） 一层'), 'id1');
+const published = { published: true, updatedAt: 120, revision: 3, bound: true };
+assert(!preferDutyRules({ ...published, published: false, updatedAt: 130 }, published));
+assert(!preferDutyRules({ ...published, updatedAt: 110 }, published));
+assert(preferDutyRules({ ...published, updatedAt: 140, revision: 2 }, published));
 const unordered = [
   { id: 'floor', name: '一层', parentId: 'site' },
   { id: 'other', name: '二层', parentId: 'site' },

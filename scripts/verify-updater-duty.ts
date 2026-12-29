@@ -19,11 +19,15 @@ assert.equal(reversed[1].originGroup, undefined);
 assert.equal(reversed[0].personInCharge, 'Alice');
 console.log('✓ 连续交换保留真实来源，换回原组后清除跨组标记');
 
+// Mirror fixtures must represent an upgrade even after the installed version changes.
+const { CURRENT_VERSION } = await import('../src/utils/updater');
+const [major, minor, patch] = CURRENT_VERSION.split('.').map(Number);
+const nextVersion = [major, minor, patch + 1].join('.');
 let callbackId = 0;
 const calls: Array<{ id: string; filename: string; resolve: (path: string) => void; reject: (error: unknown) => void }> = [];
 let cancelledId = '';
 const nativeRelease = {
-  latest_version: '0.5.0', version_hash: '20261014', source: 'gitee',
+  latest_version: nextVersion, version_hash: '20261014', source: 'gitee',
   assets: [{ name: 'universal.apk', browser_download_url: 'https://example.test/current.apk' }],
   fallback_assets: [],
 };
@@ -41,7 +45,7 @@ const internals = {
 };
 (globalThis as any).window = { __TAURI_INTERNALS__: internals };
 const { useUpdaterStore } = await import('../src/store/updaterStore');
-useUpdaterStore.setState({ updateInfo: { hasUpdate: true, latestVersion: '0.5.0', versionHash: '20261014', message: '', downloadUrl: 'https://example.test/current.apk', fallbackDownloadUrl: 'https://example.test/mirror.apk' } });
+useUpdaterStore.setState({ updateInfo: { hasUpdate: true, latestVersion: nextVersion, versionHash: '20261014', message: '', downloadUrl: 'https://example.test/current.apk', fallbackDownloadUrl: 'https://example.test/mirror.apk' } });
 const first = useUpdaterStore.getState().startDownload();
 await useUpdaterStore.getState().startDownload();
 assert.equal(calls.length, 1);
@@ -69,10 +73,10 @@ assert.equal(useUpdaterStore.getState().downloadStatus, 'downloaded');
 console.log('✓ 完整安装包经重复点击、重新检查、重置操作后仍保留');
 
 delete (globalThis as any).window.__TAURI_INTERNALS__;
-let githubVersion = '0.5.0';
+let githubVersion = nextVersion;
 let githubHash = '20261014';
 globalThis.fetch = (async (url: string) => Response.json(url.includes('gitee') ? {
-  releases: [{ tag: { name: 'v0.5.0' }, release: { description: 'hash:20261014', attach_files: [{ name: 'universal.apk', cli_download_url: 'https://example.test/gitee.apk' }] } }],
+  releases: [{ tag: { name: 'v' + nextVersion }, release: { description: 'hash:20261014', attach_files: [{ name: 'universal.apk', cli_download_url: 'https://example.test/gitee.apk' }] } }],
 } : [{ tag_name: `v${githubVersion}`, body: `hash:${githubHash}`, assets: [{ name: 'universal.apk', browser_download_url: 'https://example.test/github.apk' }] }])) as any;
 const { checkUpdate } = await import('../src/utils/updater');
 const same = await checkUpdate();
@@ -82,7 +86,7 @@ githubVersion = '0.4.2';
 const older = await checkUpdate();
 assert.equal(older.source, 'gitee');
 assert.equal(older.fallbackDownloadUrl, undefined);
-githubVersion = '0.5.0';
+githubVersion = nextVersion;
 githubHash = '20261015';
 const newer = await checkUpdate();
 assert.equal(newer.source, 'github');

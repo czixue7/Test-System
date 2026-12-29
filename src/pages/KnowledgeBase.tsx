@@ -14,7 +14,7 @@ import { searchKnowledgeAI, classifyContentWithAI } from '../utils/knowledgeAI';
 import {
   getOrCreateSummary,
   SummaryType,
-  SummaryProgress,
+  pickActiveVersion,
   SummaryVersion,
   getSummaryHistoryState,
   activateSummaryVersion,
@@ -27,6 +27,7 @@ import { apiGradingService } from '../utils/apiGradingService';
 import SafeMarkdownView from '../components/SafeMarkdownView';
 import ConfirmDialog from '../components/ConfirmDialog';
 import Modal from '../components/Modal';
+import AIProfileSettings from '../components/AIProfileSettings';
 import { KnowledgeSearchSource, KnowledgeItem } from '../types';
 
 const SOURCE_OPTIONS: Array<{ value: KnowledgeSearchSource; label: string; icon: string }> = [
@@ -36,18 +37,26 @@ const SOURCE_OPTIONS: Array<{ value: KnowledgeSearchSource; label: string; icon:
   { value: 'ai', label: '纯AI', icon: '✨' },
 ];
 
-// 美化下拉选择器（带动效）
-const SourceSelector: React.FC<{
-  value: KnowledgeSearchSource;
-  onChange: (v: KnowledgeSearchSource) => void;
-}> = ({ value, onChange }) => {
+type SearchOption<T> = { value: T; label: string; icon?: string; detail?: string; isDefault?: boolean };
+
+function ModelIcon() {
+  return <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" aria-hidden="true">
+    <path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5m-9 5v10M7.5 4.5l9 5" />
+  </svg>;
+}
+
+function SearchSelector<T extends string>({ value, onChange, options, model = false, disabled }: {
+  value: T; onChange: (v: T) => void; options: SearchOption<T>[]; model?: boolean; disabled: boolean;
+}) {
+  const id = model ? 'knowledge-model-options' : 'knowledge-source-options';
+  const label = model ? '选择模型' : '搜索来源';
   const [open, setOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
   const [shown, setShown] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement | null>(null);
   const [position, setPosition] = useState<React.CSSProperties | null>(null);
-  const selected = SOURCE_OPTIONS.find((o) => o.value === value) || SOURCE_OPTIONS[0];
+  const selected = options.find(o => o.value === value) || options[0];
 
   useLayoutEffect(() => {
     let frame = 0;
@@ -75,11 +84,15 @@ const SourceSelector: React.FC<{
       const top = viewport?.offsetTop || 0;
       const width = viewport?.width || window.innerWidth;
       const height = viewport?.height || window.innerHeight;
-      const menuWidth = Math.min(184, width - 16);
-      const menuHeight = Math.min(184, height - 16);
-      const below = rect.bottom + 8 + menuHeight <= top + height - 8;
+      const menuWidth = Math.min(model ? 310 : 178, width - 16);
+      const ideal = model ? Math.min(354, 46 + options.length * 62) : 192;
+      const available = top + height - rect.bottom - 16;
+      const above = rect.top - top - 16;
+      const below = available >= ideal || available >= above;
+      const menuHeight = Math.min(ideal, Math.max(64, below ? available : above));
       setPosition({ left: Math.max(left + 8, Math.min(rect.left, left + width - menuWidth - 8)),
-        top: below ? rect.bottom + 8 : Math.max(top + 8, rect.top - menuHeight - 8),
+        top: below ? rect.bottom + 8 : undefined,
+        bottom: below ? undefined : window.innerHeight - rect.top + 8,
         width: menuWidth, maxHeight: menuHeight, transformOrigin: below ? 'top left' : 'bottom left' });
     };
     place();
@@ -101,51 +114,52 @@ const SourceSelector: React.FC<{
       document.removeEventListener('pointerdown', outside);
       document.removeEventListener('keydown', escape);
     };
-  }, [open]);
+  }, [open, model, options.length]);
 
   return (
-    <div className="relative">
+    <div className={model ? 'kb-model' : 'kb-source'}>
       <button
-        ref={trigger} type="button" aria-haspopup="listbox" aria-expanded={open} aria-controls="knowledge-source-options"
-        onKeyDown={event => { if (event.key === 'ArrowDown') { event.preventDefault(); setOpen(true); } }}
-        onClick={() => setOpen((o) => !o)}
-        className="flex items-center gap-1.5 px-2.5 py-1.5 text-sm rounded-lg border border-gray-200 dark:border-gray-600 bg-gray-50 dark:bg-gray-700 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-600 transition-colors">
-        <span className="text-sm leading-none">{selected.icon}</span>
-        <span>{selected.label}</span>
-        <svg
-          className={`w-3.5 h-3.5 transition-transform duration-200 ${open ? 'rotate-180' : ''}`}
-          fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        ref={trigger} type="button" disabled={disabled} aria-haspopup="listbox" aria-expanded={open} aria-controls={id}
+        aria-label={`${label}，${selected.label}`} title={selected.detail || selected.label}
+        onKeyDown={event => { if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); setOpen(true); } }}
+        onClick={() => setOpen(!open)} className="kb-trigger">
+        {model ? <ModelIcon /> : <span className="kb-source-icon">{selected.icon}</span>}
+        <span className="truncate">{selected.label}</span>
+        <svg className="kb-chevron" width="14" height="14" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
         </svg>
       </button>
-
-      {mounted && position && createPortal(<div ref={node => { menu.current = node; node?.toggleAttribute('inert', !open); }} id="knowledge-source-options" role="listbox" aria-label="搜索来源"
-        aria-hidden={!open}
+      {mounted && position && createPortal(<div ref={node => { menu.current = node; node?.toggleAttribute('inert', !open); }}
+        id={id} role="listbox" aria-label={label} aria-hidden={!open}
         className={`knowledge-source-menu ${shown ? 'is-open' : ''}`} style={position}
         onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node) && !trigger.current?.contains(event.relatedTarget as Node)) setOpen(false); }}
         onKeyDown={event => {
-          const options = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="option"]'));
-          const index = options.indexOf(document.activeElement as HTMLButtonElement);
-          if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-            event.preventDefault(); options[(index + (event.key === 'ArrowDown' ? 1 : options.length - 1)) % options.length]?.focus();
+          const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="option"]'));
+          const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
+          const next = {ArrowDown: index + 1, ArrowUp: index - 1, Home: 0, End: buttons.length - 1}[event.key];
+          if (next != null) {
+            event.preventDefault();
+            buttons[(next + buttons.length) % buttons.length]?.focus();
           }
         }}>
-        {SOURCE_OPTIONS.map((o) => (
-          <button
-            key={o.value}
-            type="button" role="option" aria-selected={o.value === value}
+        {model && <div className="kb-menu-title">搜索模型<span>{options.length} 个配置</span></div>}
+        {options.map(o => (
+          <button key={o.value} type="button" role="option" aria-selected={o.value === value}
+            tabIndex={o.value === value ? 0 : -1}
             onClick={() => { onChange(o.value); setOpen(false); trigger.current?.focus(); }}
-            className={`w-full flex items-center gap-2 px-3 py-2.5 text-sm text-left transition-colors hover:bg-gray-50 dark:hover:bg-gray-700
-              ${o.value === value ? 'text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-900/20' : 'text-gray-700 dark:text-gray-300'}`}>
-            <span className="text-base leading-none">{o.icon}</span>
-            <span>{o.label}</span>
+            className="kb-option">
+            {model ? <span className="kb-option-icon"><ModelIcon /></span> : o.icon}
+            <span className="min-w-0 flex-1">
+              <span className="flex items-center gap-2"><span className="truncate">{o.label}</span>{o.isDefault && <small>默认</small>}</span>
+              {o.detail && <span className="kb-model-id">{o.detail}</span>}
+            </span>
+            {o.value === value && <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true"><path d="m4 12 5 5 11-11"/></svg>}
           </button>
         ))}
       </div>, document.body)}
     </div>
   );
-};
-
+}
 // 分类折叠标签下的子条目列表（点击打开详情编辑页，hover 显示删除）
 const ItemSubList: React.FC<{ items: KnowledgeItem[]; onDelete: (item: KnowledgeItem) => void }> = ({ items, onDelete }) => {
   const navigate = useNavigate();
@@ -208,8 +222,8 @@ const KnowledgeBase: React.FC = () => {
 
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarVisible, setSidebarVisible] = useState(false);
-  // 删除确认弹窗（统一使用已有 modal-fade/pop 动效）
-  const [confirmDialog, setConfirmDialog] = useState<{ title: string; message: React.ReactNode; onConfirm: () => void } | null>(null);
+  // 知识库操作确认
+  const [confirmDialog, setConfirmDialog] = useState<{ title: string; message: React.ReactNode; confirmText?: string; onConfirm: () => void } | null>(null);
 
   // 删除条目：打开确认弹窗
   const requestDeleteItem = (item: KnowledgeItem) => {
@@ -231,8 +245,16 @@ const KnowledgeBase: React.FC = () => {
     setExpandedCats((prev) => prev.includes(cat) ? prev.filter((c) => c !== cat) : [...prev, cat]);
   };
   const [query, setQuery] = useState('');
-  const [source, setSource] = useState<KnowledgeSearchSource>('combined');
-  const [searching, setSearching] = useState(false);
+  const [source, setSource] = useState<KnowledgeSearchSource>(messages[messages.length - 1]?.source ?? 'combined');
+  const [addingProfile, setAddingProfile] = useState(false);
+  const profiles = useSettingsStore(s => s.aiProfiles);
+  const defaultProfileId = useSettingsStore(s => s.activeAIProfileId);
+  const [modelId, setModelId] = useState(() => {
+    try { return localStorage.getItem('knowledge-search-profile'); } catch { return null; }
+  });
+  const profile = profiles.find(p => p.id === modelId) ?? profiles.find(p => p.id === defaultProfileId) ?? profiles[0];
+  const [answeringId, setAnsweringId] = useState<string | null>(null);
+  const searching = !!answeringId;
   const [newCategory, setNewCategory] = useState('');
   const [chatManageOpen, setChatManageOpen] = useState(false);
   const [summaryOpen, setSummaryOpen] = useState(false);
@@ -415,21 +437,6 @@ const KnowledgeBase: React.FC = () => {
     return () => window.removeEventListener('data-source-summaries-updated', refresh);
   }, [summaryType, summaryOpen]);
 
-  // 触发总结（首次调用生成，之后复用当前版本），返回总结内容供 AI 参考
-  const triggerSummary = async (src: KnowledgeSearchSource, onProgress?: SummaryProgress): Promise<string | undefined> => {
-    if (src === 'ai') return undefined;
-    const type: SummaryType = src === 'knowledge' ? 'knowledge' : src === 'questionBank' ? 'questionBank' : 'combined';
-    try {
-      await ensureBanksLoaded();
-      // 总结函数内部会实时读取 store 最新题库/知识库数据
-      const result = await getOrCreateSummary(type, undefined, undefined, onProgress);
-      return result.content;
-    } catch (err) {
-      console.warn('[知识库] 总结生成失败:', err);
-      return undefined;
-    }
-  };
-
   // 启动一次总结生成（调用方负责判断「确实需要生成」）
   const startSummaryGeneration = async () => {
     if (summaryRunning) return; // 后台正在生成，等待进度/结果更新
@@ -495,6 +502,15 @@ const KnowledgeBase: React.FC = () => {
       return;
     }
     if (summaryRunning) return;
+    setConfirmDialog({
+      title: '重新生成知识总结？',
+      message: '将根据当前资料生成新版本，原总结会保留在历史版本中。',
+      confirmText: '重新生成',
+      onConfirm: regenerateSummary,
+    });
+  };
+
+  const regenerateSummary = () => {
     setSummaryEmptyAfterDeletion(false);
     // 重新生成：保留旧文档（不清空 summaryContent），立即显示进度动画，后台生成新总结
     setSummaryProgress({ done: 0, total: 0, phase: 'split' });
@@ -577,35 +593,42 @@ const KnowledgeBase: React.FC = () => {
   const handleSearch = async () => {
     const q = query.trim();
     if (!q || searching) return;
+    if (!profile?.apiKey || !profile.apiModel || !profile.apiEndpoint) {
+      showError('请先在设置中添加完整的模型配置');
+      return;
+    }
     setQuery('');
-    setSearching(true);
-
     addMessage({ role: 'user', content: q, source });
     const assistantId = addMessage({ role: 'assistant', content: '', source });
-
+    const conversationId = useChatStore.getState().activeConversationId;
+    setAnsweringId(assistantId);
+    let accumulated = '';
+    let flush: ReturnType<typeof setTimeout> | undefined;
     try {
-      // 优先生成/获取题库与知识库总结，作为 AI 回答的完整上下文
-      const summary = await triggerSummary(source, (done, total, phase) => {
-        setSummaryProgress({ done, total, phase });
-      });
-
-      let accumulated = '';
-      await searchKnowledgeAI(q, source, (chunk) => {
-        accumulated += chunk;
-        updateMessage(assistantId, accumulated);
-      }, summary);
-      if (!accumulated) {
-        updateMessage(assistantId, '(未获取到解答内容)');
+      // Search should not start a full-library generation or use the grading profile.
+      let summary: string | undefined;
+      if (source !== 'ai') {
+        if (source !== 'knowledge') await ensureBanksLoaded();
+        const saved = await getSummaryHistoryState(summaryType).catch(() => null);
+        if (saved) summary = pickActiveVersion(saved.history, saved.activeId)?.content;
       }
+      const answer = await searchKnowledgeAI(q, source, chunk => {
+        accumulated += chunk;
+        // Updating chat also persists it. Batch small streaming tokens into a single write.
+        if (!flush) flush = setTimeout(() => {
+          flush = undefined;
+          updateMessage(assistantId, accumulated);
+        }, 80);
+      }, summary, messages, profile);
+      updateMessage(assistantId, answer);
     } catch (err) {
       const msg = err instanceof Error ? err.message : '解答失败';
-      updateMessage(assistantId, `解答失败：${msg}`);
+      updateMessage(assistantId, accumulated.trim() ? `${accumulated}\n\n【回答中断】${msg}` : `解答失败：${msg}`);
+      if (useChatStore.getState().activeConversationId === conversationId) setQuery(current => current || q);
       showError(msg);
     } finally {
-      setSearching(false);
-      setSummaryProgress(null);
-      // 搜索过程中可能自动生成并归档了新版本，刷新历史面板保持一致
-      void refreshSummaryHistory();
+      clearTimeout(flush);
+      setAnsweringId(null);
     }
   };
 
@@ -617,6 +640,8 @@ const KnowledgeBase: React.FC = () => {
 
   const handleSwitchConversation = (id: string) => {
     switchConversation(id);
+    const thread = conversations.find(c => c.id === id)?.messages;
+    setSource(thread?.[thread.length - 1]?.source ?? 'combined');
     closeChatManage();
   };
 
@@ -920,24 +945,26 @@ const KnowledgeBase: React.FC = () => {
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSearch(); }
+                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); handleSearch(); }
               }}
               placeholder="输入问题，搜索知识库..."
               rows={hasMessages ? 1 : 3}
               className="w-full px-4 pt-3 text-sm text-gray-800 dark:text-white bg-transparent focus:outline-none resize-none placeholder-gray-400" />
-            <div className="flex items-center gap-2 px-3 pb-3">
-              <SourceSelector value={source} onChange={setSource} />
-              <button
-                onClick={handleSearch}
-                disabled={searching || !query.trim()}
-                className="flex-1 py-2 bg-blue-500 text-white rounded-lg text-sm font-medium hover:bg-blue-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors">
-                {searching
-                  ? summaryProgress
-                    ? summaryProgress.phase === 'merge'
-                      ? '正在整合总结...'
-                      : `正在总结 (${summaryProgress.done}/${summaryProgress.total})...`
-                    : '解答中...'
-                  : '搜索'}
+            <div className="kb-search-actions">
+              <SearchSelector value={source} options={SOURCE_OPTIONS} onChange={setSource} disabled={searching} />
+              {profile ? (
+                <SearchSelector model value={profile.id} disabled={searching} options={profiles.map(p => ({
+                  value: p.id, label: p.name || p.apiModel, detail: p.apiModel, isDefault: p.id === defaultProfileId,
+                }))} onChange={id => {
+                  setModelId(id);
+                  try { localStorage.setItem('knowledge-search-profile', id); } catch { /* Session only. */ }
+                }} />
+              ) : (
+                <button type="button" className="kb-trigger" onClick={() => setAddingProfile(true)}><ModelIcon />添加模型</button>
+              )}
+              <button type="button" onClick={handleSearch} disabled={searching || !query.trim() || !profile}
+                className="kb-submit">
+                {searching ? '解答中' : '搜索'}
               </button>
             </div>
           </div>
@@ -950,7 +977,7 @@ const KnowledgeBase: React.FC = () => {
         {hasMessages && (
           <div className="mt-4 space-y-3">
             {messages.map((m, index) => (
-              <div key={m.id} className={getBubbleRowClass(m.role, m.content, searching && index === messages.length - 1)}>
+              <div key={m.id} className={getBubbleRowClass(m.role, m.content, m.id === answeringId)}>
                 <div className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed break-words
                   ${m.role === 'user'
                     ? 'bg-blue-500 text-white rounded-br-sm whitespace-pre-wrap'
@@ -960,13 +987,13 @@ const KnowledgeBase: React.FC = () => {
                   ) : (
                     m.content
                   )}
-                  {m.role === 'assistant' && searching && m.content === '' && (
+                  {m.role === 'assistant' && m.id === answeringId && m.content === '' && (
                     <span className="inline-flex items-center gap-2 text-gray-500 dark:text-gray-400">
                       <span className="w-3.5 h-3.5 border-2 border-blue-500 border-t-transparent rounded-full animate-spin" />
                       思考中...
                     </span>
                   )}
-                  {m.role === 'assistant' && searching && m.content !== '' && (
+                  {m.role === 'assistant' && m.id === answeringId && m.content !== '' && (
                     <span className="inline-block w-2 h-4 bg-blue-500 animate-pulse ml-0.5 align-middle" />
                   )}
                 </div>
@@ -977,6 +1004,12 @@ const KnowledgeBase: React.FC = () => {
 
         </div>
       </div>
+
+      {addingProfile && (
+        <Modal open onClose={() => setAddingProfile(false)} className="w-full max-w-lg max-h-[85dvh] overflow-y-auto rounded-2xl p-3">
+          <AIProfileSettings onFinishAdd={() => setAddingProfile(false)} />
+        </Modal>
+      )}
 
       {/* 对话管理弹窗 */}
       <Modal open={chatManageOpen} onClose={closeChatManage} containerClassName="items-end sm:items-center" className="w-full max-w-md rounded-2xl shadow-xl overflow-hidden">
@@ -1356,14 +1389,17 @@ const KnowledgeBase: React.FC = () => {
         </div>
       </nav>
 
-      {/* 删除确认弹窗（复用已有 modal-fade/pop 动效） */}
-      <ConfirmDialog
-        open={!!confirmDialog}
-        title={confirmDialog?.title || ''}
-        message={confirmDialog?.message}
-        onConfirm={() => { confirmDialog?.onConfirm(); setConfirmDialog(null); }}
-        onCancel={() => setConfirmDialog(null)}
-      />
+      {/* 操作确认弹窗 */}
+      {confirmDialog && (
+        <ConfirmDialog
+          open
+          title={confirmDialog.title}
+          message={confirmDialog.message}
+          confirmText={confirmDialog.confirmText}
+          onConfirm={() => { setConfirmDialog(null); confirmDialog.onConfirm(); }}
+          onCancel={() => setConfirmDialog(null)}
+        />
+      )}
     </div>
   );
 };

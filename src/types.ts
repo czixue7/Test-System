@@ -29,6 +29,7 @@ export interface Exam {
 }
 
 export interface QuestionResult {
+  studyExplanation?: string;
   questionId?: string;
   question?: string;
   userAnswer?: string | string[];

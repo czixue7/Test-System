@@ -1,6 +1,6 @@
 import { startRuleSync } from './utils/dutyRuleSync';
+import { useAnswerBackListener } from './hooks/useAnswerBack';
 import { useDataSourceStore } from './store/dataSourceStore';
-import OverlayScrollbars from './components/OverlayScrollbars';
 import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { BrowserRouter, Navigate, Routes, Route } from 'react-router-dom';
 import { useQuestionBankStore } from './store/questionBankStore';
@@ -56,6 +56,7 @@ const applyDefaultLanding = () => {
 const App: React.FC = () => {
   // 在路由挂载前应用一次默认主页设置（StrictMode 重复渲染由内部标记拦住）
   applyDefaultLanding();
+  useAnswerBackListener();
   const { loadBanks } = useQuestionBankStore();
   const { loadRecords } = useRecordStore();
   const { loadDuties } = useDutyScheduleStore();
@@ -149,7 +150,6 @@ const App: React.FC = () => {
 
   return (
     <>
-      <OverlayScrollbars />
       <Toast />
       <DebugConsole />
       <BrowserRouter

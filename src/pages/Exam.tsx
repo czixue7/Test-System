@@ -1,5 +1,5 @@
 import React, { useMemo, useState, useEffect, useRef } from 'react';
-import { useBackNavigation } from '../hooks/useBackNavigation';
+import { useAnswerBack } from '../hooks/useAnswerBack';
 import QuestionStem from '../components/QuestionStem';
 import QuestionWorkspace, { type QuestionTone } from '../components/QuestionWorkspace';
 import QuestionFields from '../components/QuestionFields';
@@ -14,7 +14,7 @@ import { useSettingsStore } from '../store/settingsStore';
 import { collectWrongQuestions, mergeWrongQuestions } from '../utils/wrongQuestions';
 import { Question } from '../types';
 import ConfirmModal from '../components/ConfirmModal';
-import ExitConfirmModal from '../components/ExitConfirmModal';
+import { loadAnswerProgress, useAnswerProgress } from '../hooks/useAnswerProgress';
 import ResumePromptModal from '../components/ResumePromptModal';
 import { useSwipeElement } from '../hooks/useSwipe';
 import { useToast } from '../hooks/useToast';
@@ -82,7 +82,7 @@ const Exam: React.FC = () => {
   const { bankId } = useParams<{ bankId: string }>();
   const navigate = useNavigate();
   const { getBank } = useQuestionBankStore();
-  const { startExam, examState, setAnswer, getAnswer, nextQuestion, prevQuestion, goToQuestion, getCurrentQuestion, resetExam, finishExam, setResult, loadExamProgress, saveExamProgress, restoreExamProgress, clearExamProgress } = useExamStore();
+  const { startExam, examState, setAnswer, getAnswer, nextQuestion, prevQuestion, goToQuestion, getCurrentQuestion, resetExam, finishExam, setResult, restoreExamProgress } = useExamStore();
   const { addRecord } = useRecordStore();
   const { showError } = useToast();
 
@@ -97,7 +97,6 @@ const Exam: React.FC = () => {
 
   const [examStartTime, setExamStartTime] = useState<number>(0);
   const [elapsedTime, setElapsedTime] = useState(0);
-  const [showExitConfirm, setShowExitConfirm] = useState(false);
   const [showSubmitConfirm, setShowSubmitConfirm] = useState(false);
   const [submitType, setSubmitType] = useState<'partial' | 'complete' | null>(null);
   const [showResumePrompt, setShowResumePrompt] = useState(false);
@@ -107,22 +106,26 @@ const Exam: React.FC = () => {
   const [progressText, setProgressText] = useState<string>('');
   const progressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const phaseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  // 判题期间用户选择「不保存退出」时置位，避免判题结束后仍写入记录并强行跳转
+  // 离开时忽略未完成的异步判题，防止影响下一轮。
   const cancelledRef = useRef(false);
   const [viewer, setViewer] = useState<{ images: string[]; index: number; rect: DOMRect } | null>(null);
   const openImages = (images: string[], index: number, rect: DOMRect) => setViewer({ images, index, rect });
   const swipeRef = useRef<HTMLDivElement>(null);
 
   const bank = getBank(bankId!);
+  const discardProgress = useAnswerProgress(bank, undefined,
+    isInitialized && !showResumePrompt && !isBankExhausted ? examStartTime : 0);
 
   useEffect(() => {
     if (bank && bank.questions.length > 0 && !isInitialized) {
+      let cancelled = false;
       const init = async () => {
         // 检查是否存在本题库的考试进度
-        const saved = await loadExamProgress();
+        const saved = await loadAnswerProgress(bank);
+        if (cancelled) return;
         if (saved && saved.mode === 'exam' && saved.bankId === bank.id) {
           // 匹配：立即完整恢复（题目、位置、答案、计时器），弹窗询问继续/重新开始
-          await restoreExamProgress(saved);
+          restoreExamProgress(saved);
           setExamStartTime(Date.now() - saved.elapsedTime * 1000);
           setElapsedTime(saved.elapsedTime);
           setResumeData(saved);
@@ -147,9 +150,10 @@ const Exam: React.FC = () => {
         setElapsedTime(0);
         setIsInitialized(true);
       };
-      init();
+      void init();
+      return () => { cancelled = true; };
     }
-  }, [bank, startExam, isInitialized, loadExamProgress, restoreExamProgress]);
+  }, [bank, startExam, isInitialized, restoreExamProgress]);
 
   useEffect(() => {
     let interval: ReturnType<typeof setInterval>;
@@ -163,7 +167,9 @@ const Exam: React.FC = () => {
 
   // 卸载时清理判题相关的定时器（避免对已卸载组件 setState）
   useEffect(() => {
+    cancelledRef.current = false;
     return () => {
+      cancelledRef.current = true;
       if (progressTimerRef.current) clearTimeout(progressTimerRef.current);
       if (phaseTimerRef.current) clearTimeout(phaseTimerRef.current);
     };
@@ -183,31 +189,17 @@ const Exam: React.FC = () => {
     threshold: 50,
   });
 
-  const handleGoBack = () => {
-    setShowExitConfirm(true);
-  };
-
-  const goBack = useBackNavigation('/');
-
-  const handleSaveAndExit = async () => {
-    await saveExamProgress('exam', elapsedTime);
-    goBack();
-  };
-
-  const handleExitWithoutSave = async () => {
-    cancelledRef.current = true;
-    await clearExamProgress();
-    resetExam();
-    goBack();
-  };
+  const goBack = useAnswerBack(isInitialized && !isBankExhausted,
+    showSubmitConfirm ? () => setShowSubmitConfirm(false) : undefined);
 
   const handleResumeProgress = () => {
+    setExamStartTime(Date.now() - elapsedTime * 1000);
     setShowResumePrompt(false);
     setResumeData(null);
   };
 
   const handleStartFresh = async () => {
-    await clearExamProgress();
+    await discardProgress();
     setShowResumePrompt(false);
     setResumeData(null);
     setIsInitialized(false);
@@ -261,6 +253,7 @@ const Exam: React.FC = () => {
       const userAnswers = await finishExam(
         true, 
         (current, total) => {
+          if (cancelledRef.current) return;
           setProgressText(`已解析 ${current}/${total} 题`);
           
           // 清除之前的定时器
@@ -275,7 +268,7 @@ const Exam: React.FC = () => {
         },
         (questionId, result) => {
           // 每道题判题完成后立即更新到 store
-          setResult(questionId, result);
+          if (!cancelledRef.current) setResult(questionId, result);
         }
       );
       
@@ -288,7 +281,7 @@ const Exam: React.FC = () => {
       // 判题完成，进入生成结果状态
       setGradingPhase('generating');
 
-      // 用户在判题期间已选择「不保存退出」：不要再写记录、也不要把用户
+      // 用户在判题期间已离开：不要再写记录、也不要把用户
       // 从首页强行拉回结果页
       if (cancelledRef.current) {
         console.warn('[Exam] 用户已在判题期间退出，跳过成绩写入');
@@ -352,13 +345,14 @@ const Exam: React.FC = () => {
         questions.map(q => q.id)
       );
       // 交卷成功，清除已保存的进度
-      await clearExamProgress();
+      await discardProgress();
+      if (cancelledRef.current) return;
       resetExam();
       // 交卷后考试页已重置，用 replace 顶掉，结果页的返回键不会再回到一场已结束的考试
       navigate(`/result/${recordId}`, { replace: true });
     } catch (error) {
       // 之前这里只有 try/finally：任何异常都会让交卷静默失败
-      // （无成绩、无跳转、无提示），用户只能「不保存退出」从而丢掉整场答案。
+      // 保留进度，允许稍后重新提交。
       console.error('[Exam] 交卷失败:', error);
       showError(
         error instanceof Error ? `交卷失败：${error.message}` : '交卷失败，请重试',
@@ -432,7 +426,7 @@ const Exam: React.FC = () => {
   const minutes = Math.floor(elapsedTime / 60);
   const seconds = elapsedTime % 60;
 
-  if (!examState || !currentQuestion) {
+  if (!isInitialized || !examState || !currentQuestion) {
     return (
       <div className="min-h-screen bg-gray-50 dark:bg-gray-900 flex items-center justify-center">
         <p className="text-gray-500 dark:text-gray-400">加载中...</p>
@@ -448,7 +442,7 @@ const Exam: React.FC = () => {
       <QuestionWorkspace
         timer={`${minutes}:${seconds.toString().padStart(2, '0')}`}
         backLabel="返回"
-        onBack={handleGoBack}
+        onBack={goBack}
         headerAction={<button type="button" onClick={handleFinishExam} disabled={isGrading}
           className="rounded-lg bg-green-500 px-3 py-1.5 text-sm font-medium text-white hover:bg-green-600 disabled:opacity-60">交卷</button>}
         index={examState.currentIndex}
@@ -486,16 +480,6 @@ const Exam: React.FC = () => {
       </QuestionWorkspace>
       {viewer && <ImageViewer images={viewer.images} initialIndex={viewer.index} sourceRect={viewer.rect}
         onClose={() => setViewer(null)} />}
-
-      {showExitConfirm && (
-        <ExitConfirmModal
-          title="退出考试"
-          message="退出后未保存的答题进度将丢失，是否保存当前进度？"
-          onSave={handleSaveAndExit}
-          onExitWithoutSave={handleExitWithoutSave}
-          onCancel={() => setShowExitConfirm(false)}
-        />
-      )}
 
       {showResumePrompt && resumeData && (
         <ResumePromptModal

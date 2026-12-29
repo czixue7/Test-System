@@ -14,7 +14,7 @@ function AboutAppCard({ version, build, compact = false }: { version: string; bu
         <div className="about-app-icon bg-gradient-to-br from-blue-500 to-blue-600 flex items-center justify-center shadow-lg">
           <svg width="30" height="30" className="text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="m9 12 2 2 4-4m6 2a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z" /></svg>
         </div>
-        <h2 className="font-bold text-gray-800 dark:text-white">答题测试库</h2>
+        <h2 className="font-bold text-gray-800 dark:text-white">简答</h2>
         <p className="about-app-version text-gray-500 dark:text-gray-400">版本 {version}</p>
         <p className="about-app-build text-gray-500 dark:text-gray-400">构建 {build}</p>
       </div>

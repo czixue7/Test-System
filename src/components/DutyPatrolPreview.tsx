@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import type { CSSProperties } from 'react';
 import type { DutyRoleAssignment, DutyRules, DutySchedule, DutyShift } from '../types';
 import { balancePatrol, publishedPatrolRole, whitePatrolRoles, whitePatrolRows } from '../utils/dutyRuleInference';
-import { aggregatePatrolTags, referencedLeaves } from '../utils/dutyRules';
+import { aggregatePatrolTags, referencedLeaves, zoneIdForLabel } from '../utils/dutyRules';
 import { calendarDays, calendarGroups, dutyPeople, dutySections, formatDate, weeklyPlan, groupDrillsByBadge } from '../utils/dutyCalendar';
 import { dutyPostKind, normalizeRolePersonOrder, postLabel, roleShiftCategory, sortRolePosts } from '../utils/dutyRoleEdits';
 import { isRestShiftText } from '../utils/dutyParsers/shared';
@@ -153,7 +153,7 @@ export default function DutyPatrolPreview({ rules, schedule, expanded }: {
     const people = [...dutyPeople(sec, role, rules)].sort((a, b) =>
       (rank.get(a.name) ?? displayOrder.length) - (rank.get(b.name) ?? displayOrder.length));
     const drills = groupDrillsByBadge(schedule.drills?.filter(d => d.date === date && d.group === group) ?? []);
-    const zoneOf = (label: string) => rules.shifts[side].find(tag => tag.name === label)?.zoneId;
+    const zoneOf = (label: string) => zoneIdForLabel(rules, side, label);
     // 弹窗与人员标签使用同一套楼层/分支汇总规则，避免弹窗显示叶子标签而计数按汇总标签计算。
     const previewPeople = people.map(person => ({
       name: person.name,
@@ -221,7 +221,7 @@ export default function DutyPatrolPreview({ rules, schedule, expanded }: {
             <summary>查看个人权重与全部标签</summary>
             {people.map(person => {
               const total = person.tags.reduce((sum, tag) => sum + (weights.get(tag.zoneId ?? '') ?? 0), 0);
-              const zoneOf = (label: string) => rules.shifts[side].find(tag => tag.name === label)?.zoneId;
+              const zoneOf = (label: string) => zoneIdForLabel(rules, side, label);
               const labels = aggregatePatrolTags(person.tags.filter(t => t.kind !== 'on'), rules.zones, zoneOf)
                 .map(t => t.label);
               return <p key={person.name}>{person.name} · 权重 {Number(total.toFixed(6))}　{labels.join('、') || '当班'}</p>;

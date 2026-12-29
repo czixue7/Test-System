@@ -33,7 +33,7 @@ const ResumePromptModal: React.FC<ResumePromptModalProps> = ({
     if (firedRef.current) return;
     firedRef.current = true;
     setOpen(false);
-    setTimeout(callback, 240);
+    callback();
   };
 
   const handleResume = () => fire(onResume);
@@ -64,14 +64,14 @@ const ResumePromptModal: React.FC<ResumePromptModalProps> = ({
             disabled={!open}
             className="w-full py-2.5 px-4 bg-blue-500 text-white rounded-xl font-medium hover:bg-blue-600 transition-all duration-200 active:scale-95 shadow-md"
           >
-            继续{modeText}
+            继续答题
           </button>
           <button
             onClick={handleRestart}
             disabled={!open}
             className="w-full py-2.5 px-4 bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300 rounded-xl font-medium hover:bg-gray-200 dark:hover:bg-gray-600 transition-all duration-200 active:scale-95"
           >
-            重新开始
+            重新答题
           </button>
         </div>
       </div>

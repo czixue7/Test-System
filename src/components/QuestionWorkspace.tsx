@@ -87,14 +87,14 @@ export default function QuestionWorkspace({
       <div className="shrink-0 border-t border-gray-200 bg-white px-4 pt-2 dark:border-gray-700 dark:bg-gray-800"
         style={{ paddingBottom: Math.max(isOpen ? 8 : safeArea.bottom, 8) }}>
         <div className="mx-auto max-w-lg">
-          <div ref={navRef} className="mb-2 flex gap-1 overflow-x-auto scrollbar-hide"
+          <div ref={navRef} className="mb-2 flex gap-1 overflow-x-auto"
             role="group" aria-label="选题"
             onWheel={(event) => { event.currentTarget.scrollLeft += event.deltaY; }}>
             <QuestionNumbers questions={questions} index={index} onSelect={onSelect} />
           </div>
-          <div className="mb-1 flex items-center justify-between gap-2">
+          <div className="mb-1 grid grid-cols-[min(34%,6rem)_1fr_min(34%,6rem)] items-center gap-2 whitespace-nowrap [&>button]:px-1">
             <button type="button" onClick={() => onSelect(index - 1)} disabled={index <= 0} className={stepButton}>上一题</button>
-            {footerCenter}
+            <div className="flex justify-center">{footerCenter}</div>
             {footerAction ?? <button type="button" onClick={() => onSelect(index + 1)}
               disabled={index >= questions.length - 1} className={stepButton}>下一题</button>}
           </div>
