@@ -1,6 +1,6 @@
 import type { DutySchedule, DutyRules, DutyRoleAssignment } from '../types';
 import { aggregatePatrolTags, referencedLeaves, emptyDutyRules, newDutyRuleId, zoneRoot, zoneRows, floorRank } from './dutyRules';
-import { dutyPostKind, postLabel, roleShiftCategory } from './dutyRoleEdits';
+import { dutyPostKind, postLabel, roleShiftCategory, normalizeRolePersonOrder } from './dutyRoleEdits';
 import { canonicalJson } from './dataSyncMerge';
 
 type Schedule = Pick<DutySchedule, 'shifts' | 'roles' | 'drills' | 'weekDrills'>;
@@ -623,7 +623,7 @@ function assignedPosts(rules: DutyRules, side: 'white' | 'night', round: number,
 
 // 只替换自动巡检岗位和已配置名单的单个标签。实际出勤优先，名单顺序用于解决同权重任务的分配顺序。
 export function publishedPatrolRole(rules: DutyRules, group: string, side: 'white' | 'night', date: string,
-  present: string[] | undefined, original?: DutyRoleAssignment): DutyRoleAssignment | undefined {
+  present: string[] | undefined, original?: DutyRoleAssignment, legacyPair = false): DutyRoleAssignment | undefined {
   const roster = rules.roster.find(item => item.group === group);
   if (!roster || (rules.rotation.anchorDate && date < rules.rotation.anchorDate)) return original;
   const members = present ? roster.members.filter(person => present.includes(person)) : roster.members;
@@ -663,7 +663,7 @@ export function publishedPatrolRole(rules: DutyRules, group: string, side: 'whit
     const whiteRoles = whitePatrolRoles(original);
     const mainActive = whiteRoles.main.filter(person => active.includes(person));
     // 没有可延续的分工时，也随班组轮次选择当班人员。
-    const offset = (round * 2) % active.length;
+    const offset = legacyPair ? 0 : (round * 2) % active.length;
     const selected = mainActive.length ? mainActive : [...active.slice(offset), ...active.slice(0, offset)].slice(0, 2);
     const rows = whitePatrolRows(rules, side, selected, round, mainActive, whiteRoles.assist);
     const other = preserved(original, 'assist');
@@ -685,5 +685,54 @@ export function publishedPatrolRole(rules: DutyRules, group: string, side: 'whit
     ...original, date, group, shiftType: side === 'night' ? 'night' : 'morning',
     ...(leader ? { leader } : {}),
     posts: [...other, ...assignment.posts, ...posts],
+  };
+}
+
+// 共享表仍传输完整岗位行，显示时只覆盖明确修改的字段，包含删除的岗位。
+const postField = (post: DutyRoleAssignment['posts'][number]) =>
+  post.name ? 'post/' + post.name : 'unassigned/' + JSON.stringify(post.person);
+
+export function markRoleChanges(before: DutyRoleAssignment, after: DutyRoleAssignment) {
+  const fields = new Set(before.manualFields ?? []);
+  for (const field of ['leader', 'leaderLabel'] as const) {
+    if ((before[field] ?? '') !== (after[field] ?? '')) fields.add(field);
+  }
+  const members = (row: DutyRoleAssignment, field: string) => JSON.stringify(
+    row.posts.filter(p => postField(p) === field).map(p => p.person).sort());
+  for (const key of new Set([...before.posts, ...after.posts].map(postField))) {
+    if (members(before, key) !== members(after, key)) fields.add(key);
+  }
+  return { ...after, manualFields: [...fields] };
+}
+
+export function displayedDutyRole(rules: DutyRules, group: string, side: 'white' | 'night', date: string,
+  present: string[] | undefined, row: DutyRoleAssignment | undefined,
+  schedule?: Pick<DutySchedule, 'sourceRoles' | 'sharedAnnotations' | 'localDutyEdits'>) {
+  const key = 'role/' + date + '/' + group + '/' + side;
+  const shared = schedule?.sharedAnnotations;
+  const manual = schedule?.localDutyEdits?.[key] || shared?.snapshot?.entries[key]
+    || shared?.pending.some(batch => batch.changes[key]);
+  if (!manual) return publishedPatrolRole(rules, group, side, date, present, row);
+  if (!row) return undefined;
+  const base = normalizeRolePersonOrder(schedule?.sourceRoles ?? []).find(r => r.date === date && r.group === group && roleShiftCategory(r.shiftType) === side);
+  const auto = publishedPatrolRole(rules, group, side, date, present, base);
+  if (!auto) return row;
+  let fields = row.manualFields;
+  if (!Array.isArray(fields)) {
+    // 旧版缺岗位时会保存名单前两人的全部分区。仅在整套分区逐项吻合时恢复轮换。
+    if (side !== 'white' || !whitePatrolRoles(base).assist.length || whitePatrolRoles(row).assist.length) return row;
+    const old = publishedPatrolRole(rules, group, side, date, present, undefined, true);
+    const patrol = (r: DutyRoleAssignment) => r.posts.filter(p => p.zoneId && p.kind === 'patrol')
+      .map(p => JSON.stringify([p.zoneId, p.name, p.person])).sort();
+    if (!old || !patrol(old).length || JSON.stringify(patrol(old)) !== JSON.stringify(patrol(row))) return row;
+    fields = markRoleChanges(old, row).manualFields;
+    if (fields.some(f => [...old.posts, ...row.posts].some(p => p.kind === 'patrol' && postField(p) === f))) return row;
+  }
+  const fixed = new Set(fields);
+  return {
+    ...auto, manualFields: fields,
+    leader: fixed.has('leader') ? row.leader : auto.leader,
+    leaderLabel: fixed.has('leaderLabel') ? row.leaderLabel : auto.leaderLabel,
+    posts: [...auto.posts.filter(p => !fixed.has(postField(p))), ...row.posts.filter(p => fixed.has(postField(p)))],
   };
 }

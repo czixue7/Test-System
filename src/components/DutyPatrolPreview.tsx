@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { CSSProperties } from 'react';
 import type { DutyRoleAssignment, DutyRules, DutySchedule, DutyShift } from '../types';
-import { balancePatrol, publishedPatrolRole, whitePatrolRoles, whitePatrolRows } from '../utils/dutyRuleInference';
+import { balancePatrol, displayedDutyRole, whitePatrolRoles, whitePatrolRows } from '../utils/dutyRuleInference';
 import { aggregatePatrolTags, referencedLeaves, zoneIdForLabel } from '../utils/dutyRules';
 import { calendarDays, calendarGroups, dutyPeople, dutySections, formatDate, weeklyPlan, groupDrillsByBadge } from '../utils/dutyCalendar';
 import { dutyPostKind, normalizeRolePersonOrder, postLabel, roleShiftCategory, sortRolePosts } from '../utils/dutyRoleEdits';
@@ -12,7 +12,7 @@ import { sortDutyTags, type DutyTagPerson } from '../utils/dutyTags';
 import { DutyCalendarDay } from './DutyCalendarDay';
 import { dutyTagColorCss, resolvePalette } from '../utils/dutyTagColors';
 
-type Schedule = Pick<DutySchedule, 'shifts' | 'roles' | 'drills' | 'tagColors' | 'sharedAnnotations' | 'localDutyEdits'>;
+type Schedule = Pick<DutySchedule, 'shifts' | 'sourceRoles' | 'roles' | 'drills' | 'tagColors' | 'sharedAnnotations' | 'localDutyEdits'>;
 type PreviewPerson = DutyTagPerson & { weight: number };
 
 function indexSchedule(schedule: Schedule) {
@@ -82,11 +82,7 @@ export default function DutyPatrolPreview({ rules, schedule, expanded }: {
     const present = sec.members.length ? sec.members.filter(member =>
       member.origin !== 'rest' && !isRestShiftText(member.shift.tasks[0]))
       .map(member => member.shift.personInCharge?.trim() ?? '').filter(Boolean) : undefined;
-    const key = `role/${date}/${group}/${side}`;
-    const shared = schedule.sharedAnnotations;
-    const manual = schedule.localDutyEdits?.[key] || shared?.snapshot?.entries[key]
-      || shared?.pending.some(batch => batch.changes[key]);
-    const baseRole = manual ? original : publishedPatrolRole(rules, group, side, date, present, original);
+    const baseRole = displayedDutyRole(rules, group, side, date, present, original, schedule);
     const leaderName = baseRole?.leader?.trim() ?? '';
     const patrolGroups = rules.rotation.patrolGroups ?? [];
     // 与 publishedPatrolRole 一致：值班长不参与自动巡检，未列入巡检分配的班组也不改派巡检。
@@ -94,7 +90,7 @@ export default function DutyPatrolPreview({ rules, schedule, expanded }: {
       && referencedLeaves(rules, side).length > 0;
     const canTogglePatrol = (name: string) => patrolEligible && name !== leaderName;
     const basePeople = dutyPeople(sec, baseRole, rules);
-    const whiteRoles = side === 'white' ? whitePatrolRoles(original ?? baseRole) : { main: [], assist: [] };
+    const whiteRoles = side === 'white' ? whitePatrolRoles(normalizeRolePersonOrder(schedule.sourceRoles ?? []).find(r => r.date === date && r.group === group && roleShiftCategory(r.shiftType) === side) ?? original ?? baseRole) : { main: [], assist: [] };
     const displayOrder = basePeople.map(person => person.name);
     const rank = new Map(displayOrder.map((name, index) => [name, index]));
     const defaultSelected = basePeople

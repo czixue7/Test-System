@@ -69,6 +69,7 @@ export function applyRoleOperation(
   ));
   return {
     ...current,
+    ...(after.manualFields ? { manualFields: [...new Set([...(current.manualFields ?? []), ...after.manualFields])] } : {}),
     leader: before.leader === after.leader ? current.leader : after.leader,
     leaderLabel: before.leaderLabel === after.leaderLabel ? current.leaderLabel : after.leaderLabel,
     shiftType: before.shiftType === after.shiftType ? current.shiftType : after.shiftType,

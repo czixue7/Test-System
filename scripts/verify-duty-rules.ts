@@ -214,7 +214,7 @@ assert.equal(assignDutyTag(assigned, 'white', 'zone:' + draft.zones[0].id).shift
 // 跨年：底表已排到一月，岗位只排到十二月。历史旧组不能重新进入当前三组循环。
 import { continueDutyRoles, generateDutyForecast } from '../src/utils/dutyForecast';
 import { dutyWithSharedAnnotations } from '../src/utils/sharedDutyAnnotations';
-import { whitePatrolRoles } from '../src/utils/dutyRuleInference';
+import { whitePatrolRoles, displayedDutyRole, markRoleChanges } from '../src/utils/dutyRuleInference';
 {
   const pairs = [['甲', '乙'], ['丙', '丁'], ['戊', '己'], ['旧甲', '旧乙']];
   const roles = [3, 2, 0, 1, 2].map((pair, i) => ({
@@ -244,6 +244,19 @@ import { whitePatrolRoles } from '../src/utils/dutyRuleInference';
   });
   assert.deepEqual(cached.roles?.find(r => r.date === manual.date), manual);
   assert.deepEqual(cached.roles?.find(r => r.date === shifts[1].date), generated[1]);
+  const rules = { ...linked, roster: [{ group: 'C', members: [...pairs[1], ...pairs[0], ...pairs[2]] }],
+    rotation: { ...linked.rotation, patrolGroups: ['C'] } };
+  const day = generated[0].date;
+  const old = publishedPatrolRole(rules, 'C', 'white', day, undefined, undefined, true)!;
+  const saved = { ...old, posts: [...old.posts, { name: '做表', person: '丁' }] };
+  const render = (row: typeof old) => displayedDutyRole(rules, 'C', 'white', day, undefined, row, cached)!;
+  const fixed = render(saved);
+  assert.deepEqual(whitePatrolRoles(fixed).main.sort(), [...pairs[0]].sort());
+  assert.deepEqual(whitePatrolRoles(fixed).assist.sort(), [...pairs[2]].sort());
+  assert.equal(fixed.posts.find(p => p.name === '做表')?.person, '丁');
+  assert.deepEqual(render(manual), manual);
+  const removed = markRoleChanges(fixed, { ...fixed, posts: fixed.posts.filter(p => p.name !== '一层') });
+  assert.ok(!render(removed).posts.some(p => p.name === '一层'));
   const future = generateDutyForecast(shifts, '2027-02-03', roles);
   assert.deepEqual(whitePatrolRoles(future.roles.find(r => r.date === '2027-02-03')).main.sort(), [...pairs[2]].sort());
   console.log('跨年巡检、辅助巡检、缓存补齐、人工覆盖及继续推算测试通过');

@@ -261,6 +261,7 @@ export interface DutyRolePost {
 
 // 某日期某班组的岗位划分（用于夜班多岗位分工显示）
 export interface DutyRoleAssignment {
+  manualFields?: string[]; // 明确调整的岗位及表头字段，缺省为旧版完整记录
   date: string;              // YYYY-MM-DD
   group: string;             // 班组 A/B/C/D
   shiftType: DutyShiftType;  // 表格班次信息；岗位显示按日期和班组匹配，不限制白夜班
