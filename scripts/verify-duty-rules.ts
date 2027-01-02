@@ -210,3 +210,41 @@ assert.equal(assignDutyTag(assigned, 'white', 'tag:' + job.id), assigned);
 assert.equal(assigned.shifts.white[0].name, '日报');
 assert.equal(syncPatrolReferences({ ...assigned, tagLibrary: [] }, assigned).shifts.white.length, 0);
 assert.equal(assignDutyTag(assigned, 'white', 'zone:' + draft.zones[0].id).shifts.white.length, 2);
+
+// 跨年：底表已排到一月，岗位只排到十二月。历史旧组不能重新进入当前三组循环。
+import { continueDutyRoles, generateDutyForecast } from '../src/utils/dutyForecast';
+import { dutyWithSharedAnnotations } from '../src/utils/sharedDutyAnnotations';
+import { whitePatrolRoles } from '../src/utils/dutyRuleInference';
+{
+  const pairs = [['甲', '乙'], ['丙', '丁'], ['戊', '己'], ['旧甲', '旧乙']];
+  const roles = [3, 2, 0, 1, 2].map((pair, i) => ({
+    date: '2026-12-' + (13 + 4 * i), group: 'C', shiftType: 'morning' as const,
+    posts: [
+      ...pairs[pair].map((person, n) => ({ name: ['一层', '二层'][n], person })),
+      ...pairs[(pair + 2) % 3].map(person => ({ name: '辅助巡检', person })),
+    ],
+  }));
+  const shifts = Array.from({length: 8}, (_, i) => ({
+    id: 'shift-' + i, date: '2027-01-' + String(2 + 4 * i).padStart(2, '0'),
+    group: 'C', shiftType: 'morning' as const, tasks: ['白'], personInCharge: '甲',
+  }));
+  const generated = continueDutyRoles([...roles, { ...roles[0], group: 'D', date: '2027-01-31' }], shifts);
+  assert.equal(generated.length, 8);
+  generated.forEach((row, i) => {
+    const { main, assist } = whitePatrolRoles(row);
+    assert.deepEqual(main.sort(), [...pairs[i % 3]].sort());
+    assert.deepEqual(assist.sort(), [...pairs[(i + 2) % 3]].sort());
+  });
+  assert.deepEqual(continueDutyRoles([...roles, ...generated], shifts), []);
+  const manual = { ...generated[0], posts: [{ name: '一层', person: '替班' }] };
+  const cached = dutyWithSharedAnnotations({ ...schedule, roles, shifts, sourceRoles: roles,
+    sharedAnnotations: { snapshot: {revision: 1, entries: {
+      'role/2027-01-02/C/white': {version: 'one', value: manual},
+    }}, pending: [] },
+  });
+  assert.deepEqual(cached.roles?.find(r => r.date === manual.date), manual);
+  assert.deepEqual(cached.roles?.find(r => r.date === shifts[1].date), generated[1]);
+  const future = generateDutyForecast(shifts, '2027-02-03', roles);
+  assert.deepEqual(whitePatrolRoles(future.roles.find(r => r.date === '2027-02-03')).main.sort(), [...pairs[2]].sort());
+  console.log('跨年巡检、辅助巡检、缓存补齐、人工覆盖及继续推算测试通过');
+}

@@ -184,7 +184,7 @@ function buildRoleModels(roles: DutyRoleAssignment[]): RoleModel[] {
       if (reportOf(sorted[i])) reportCycle.push(reportOf(sorted[i]));
     }
     reportCycle.reverse();
-    if (reportCycle.length === 0) continue;
+
 
     const patrolByCategory = new Map<RoleShiftCategory, RolePatrolModel>();
     for (const category of ['white', 'night'] as RoleShiftCategory[]) {
@@ -199,7 +199,7 @@ function buildRoleModels(roles: DutyRoleAssignment[]): RoleModel[] {
       // 同一班内有人负责多个分区（白班两人分摊全部区域）→ 按组轮换，记录观察到的一组编排循环使用；
       // 每个分区各一人、逐班整体左移 → rotate 模式（夜班）。
       const patrolPersons = new Set(patrolOf(source).map((post) => post.person));
-      if (zoneNames.size > patrolOf(source).length || patrolPersons.size < patrolOf(source).length) {
+      if (patrolOf(source).some(p => postText(p.name) === '辅助巡检') || zoneNames.size > patrolOf(source).length || patrolPersons.size < patrolOf(source).length) {
         const cycle: PatrolSignature[] = [];
         const cycleKeys: string[] = [];
         const signatureOf = (role: DutyRoleAssignment): PatrolSignature => ({
@@ -207,16 +207,16 @@ function buildRoleModels(roles: DutyRoleAssignment[]): RoleModel[] {
           rest: role.posts.filter((p) => dutyPostKind(p.name) === 'rest').map((p) => p.person),
         });
         const signatureKey = (sig: PatrolSignature) =>
-          `${sig.patrol.map((p) => `${p.name}=${p.person}`).join('|')}#${setKey(sig.rest)}`;
+          `${sig.patrol.map((p) => `${p.name}=${p.person}`).sort().join('|')}#${setKey(sig.rest)}`;
 
-        for (const role of categoryRows) {
+        // 从末班倒推最近一轮，避免已停用的分组和旧版区域混入新周期。
+        for (const role of [...categoryRows].reverse()) {
           if (!patrolOf(role).length) continue;
           const sig = signatureOf(role);
           const key = signatureKey(sig);
-          if (!cycleKeys.includes(key)) {
-            cycleKeys.push(key);
-            cycle.push(sig);
-          }
+          if (cycleKeys.includes(key)) break;
+          cycleKeys.unshift(key);
+          cycle.unshift(sig);
         }
         const lastSig = signatureOf(source);
         patrolByCategory.set(category, {
@@ -257,6 +257,7 @@ function buildRoleModels(roles: DutyRoleAssignment[]): RoleModel[] {
       }
     }
 
+    if (!reportCycle.length && !patrolByCategory.size) continue;
     models.push({
       group: last.group,
       leader: last.leader,
@@ -309,10 +310,10 @@ function forecastRoles(models: RoleModel[], forecastShifts: DutyShift[]): DutyRo
 
     for (const date of dates) {
       const shiftType = dayMap.get(date)!;
-      reportIndex = (reportIndex + 1) % model.reportCycle.length;
+      if (model.reportCycle.length) reportIndex = (reportIndex + 1) % model.reportCycle.length;
       const report = model.reportCycle[reportIndex];
 
-      const posts: DutyRolePost[] = [{ name: '做表', person: report, kind: 'report' as const }];
+      const posts: DutyRolePost[] = report ? [{ name: '做表', person: report, kind: 'report' }] : [];
       const category = roleShiftCategory(shiftType);
       const patrolModel = model.patrolByCategory.get(category);
       const cycle = patrolModel?.cycle;
@@ -321,6 +322,7 @@ function forecastRoles(models: RoleModel[], forecastShifts: DutyShift[]): DutyRo
         const next = ((cycleState.get(category) ?? 0) + 1) % cycle.length;
         cycleState.set(category, next);
         const sig = cycle[next];
+        posts.push(...sig.rest.map(person => ({ name: '休息', person, kind: 'rest' as const })));
         posts.push(...sig.patrol.map((p) => ({ name: p.name, person: p.person, kind: 'patrol' as const })));
       } else {
         const state = rotateState.get(category);
@@ -362,8 +364,12 @@ function forecastRoles(models: RoleModel[], forecastShifts: DutyShift[]): DutyRo
  */
 export function continueDutyRoles(roles: DutyRoleAssignment[], futureShifts: DutyShift[]): DutyRoleAssignment[] {
   if (!roles.length) return [];
-  const lastRoleDate = roles.reduce((max, role) => (role.date > max ? role.date : max), roles[0].date);
-  const laterShifts = futureShifts.filter((shift) => shift.date > lastRoleDate);
+  // 各班组独立衔接，已经导入的班次也可能尚未分配岗位。
+  const through = new Map<string, string>();
+  for (const { group, date } of roles) {
+    if (date > (through.get(group) ?? '')) through.set(group, date);
+  }
+  const laterShifts = futureShifts.filter(s => s.group && through.has(s.group) && s.date > through.get(s.group)!);
   if (!laterShifts.length) return [];
   return forecastRoles(buildRoleModels(roles), laterShifts);
 }
@@ -394,7 +400,7 @@ export function generateDutyForecast(shifts: DutyShift[], endDate: string, roles
 
   return {
     shifts: forecast,
-    roles: forecastRoles(buildRoleModels(roles), forecast),
+    roles: continueDutyRoles(roles, [...shifts, ...forecast]),
     fromDate: dayNumberToDate(lastDay + 1),
     endDate,
     totalDays: endDay - lastDay,

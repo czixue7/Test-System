@@ -173,12 +173,13 @@ export function parseJsonDutyData(
       const fullYearShifts = fillFullYear(shifts, year);
       if (fullYearShifts.length > 0) {
         shifts = [...shifts, ...fullYearShifts];
-        roles = [...roles, ...continueDutyRoles(roles, fullYearShifts)];
       }
     } catch (err) {
       console.warn('[dutyJson] 全年排班推算失败，保留原始排班:', err);
     }
   }
+
+  roles = [...roles, ...continueDutyRoles(roles, shifts)];
 
   // 名单：班次负责人 + 岗位划分的值班长与巡检 / 做表 / 休息人员
   const people = new Set<string>();

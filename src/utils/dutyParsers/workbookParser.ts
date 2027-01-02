@@ -150,14 +150,13 @@ export async function parseDutyExcelFile(file: File): Promise<DutyParseResult> {
           if (!minDateStr || s.date < minDateStr) minDateStr = s.date;
           if (!maxDateStr || s.date > maxDateStr) maxDateStr = s.date;
         }
-        // 岗位划分同步延续到推算出的未来班次（白班 / 夜班），避免出现有班次却没有做表/休息
-        allRoles.push(...continueDutyRoles(allRoles, fullYearShifts));
       }
     } catch (err) {
       console.warn('[dutyParser] 全年排班推算失败，保留原始排班:', err);
     }
   }
 
+  allRoles.push(...continueDutyRoles(allRoles, allShifts));
   const dateRange = minDateStr && maxDateStr ? `${minDateStr} ~ ${maxDateStr}` : '';
 
   return {

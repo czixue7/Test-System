@@ -1,6 +1,6 @@
 [package]
 name = "Answer_Test"
-version = "0.5.1"
+version = "0.5.2"
 description = "简答"
 authors = ["you"]
 edition = "2021"

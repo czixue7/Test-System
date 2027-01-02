@@ -1,3 +1,4 @@
+import { continueDutyRoles } from './dutyForecast';
 import type {
   DutyAnnotation, DutyDrill, DutyRoleAssignment, DutySchedule, DutyShift, SharedDutyBatch, SharedDutySnapshot, SharedDutyState,
 } from '../types';
@@ -114,6 +115,15 @@ function effectiveEntries(state: SharedDutyState, duty?: DutySchedule) {
 
 export function dutyWithSharedAnnotations(duty: DutySchedule): DutySchedule {
   const shared = duty.sharedAnnotations;
+  // 旧缓存的班次可能长于岗位表。先用底表补齐，再覆盖人工记录，避免改单重置后续轮次。
+  const base = duty.sourceRoles ?? duty.roles ?? [];
+  const extra = continueDutyRoles(base, duty.shifts);
+  if (extra.length) {
+    const sourceRoles = [...base, ...extra];
+    const existing = new Set((duty.roles ?? []).map(roleKey));
+    const missing = extra.filter(row => !existing.has(roleKey(row)) && !duty.localDutyEdits?.[roleKey(row)]);
+    duty = { ...duty, sourceRoles, roles: [...(duty.roles ?? []), ...missing] };
+  }
   if (!shared) return duty;
   const values = new Map([...effectiveEntries(shared, duty)].map(([key, entry]) => [key, entry.value]));
   return {

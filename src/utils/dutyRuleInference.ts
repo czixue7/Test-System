@@ -662,7 +662,9 @@ export function publishedPatrolRole(rules: DutyRules, group: string, side: 'whit
   if (side === 'white') {
     const whiteRoles = whitePatrolRoles(original);
     const mainActive = whiteRoles.main.filter(person => active.includes(person));
-    const selected = mainActive.length ? mainActive : active.slice(0, 2);
+    // 没有可延续的分工时，也随班组轮次选择当班人员。
+    const offset = (round * 2) % active.length;
+    const selected = mainActive.length ? mainActive : [...active.slice(offset), ...active.slice(0, offset)].slice(0, 2);
     const rows = whitePatrolRows(rules, side, selected, round, mainActive, whiteRoles.assist);
     const other = preserved(original, 'assist');
     const posts = rows.flatMap(row => row.tags.map((name, i) => ({
